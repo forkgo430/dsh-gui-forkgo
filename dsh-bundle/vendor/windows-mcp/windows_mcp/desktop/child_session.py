@@ -29,6 +29,8 @@ import ctypes
 import ctypes.wintypes as wt
 import os
 import shutil
+import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -38,6 +40,10 @@ _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _adv = ctypes.WinDLL("advapi32", use_last_error=True)
 _crypt = ctypes.WinDLL("crypt32", use_last_error=True)
 _credui = ctypes.WinDLL("credui", use_last_error=True)
+# CoTaskMemFree 由 ole32 导出（COM 任务分配器），kernel32 里没有这个函数。
+# 原来从 _k32 取，取到的是 AttributeError —— 而且它落在 finally 里，
+# return 的求值发生在 finally 之前，一抛就把刚解包出来的明文密码连同返回值一起丢掉。
+_ole32 = ctypes.WinDLL("ole32", use_last_error=True)
 _wts = ctypes.WinDLL("wtsapi32")
 _psapi = ctypes.WinDLL("psapi")
 
@@ -104,6 +110,34 @@ class _WSESSION(ctypes.Structure):
 class _WPROC(ctypes.Structure):
     _fields_ = [("SessionId", wt.DWORD), ("ProcessId", wt.DWORD),
                 ("pProcessName", wt.LPWSTR), ("pUserSid", ctypes.c_void_p)]
+
+
+# ---------------------------------------------------------------- 函数签名
+# 签名是常量，放在模块级只绑一次。放在函数里除了每次调用重复赋值，还有个实际
+# 麻烦：弹框要人点，测试想验证签名对不对就得先真弹一次窗，于是这类错误只能等
+# 用户第一次 setup 时暴露（1.3.1 就是这样）。
+#
+# 第 8 个参数是 BOOL *pfSave（「记住凭据」复选框），第 9 个是 DWORD dwFlags 值。
+# 1.3.1 写成 POINTER(wt.DWORD) + POINTER(wt.BOOL)：ctypes 拿 byref(c_long) 去匹配
+# LP_c_ulong，调用前直接 TypeError（argument 8），弹框根本弹不出来；第 9 号的
+# 指针写法同样不对，只是被第 8 个先报掉，一直没露头。
+_credui.CredUIPromptForWindowsCredentialsW.argtypes = [
+    ctypes.POINTER(_CREDUI_INFOW), wt.DWORD, ctypes.POINTER(wt.DWORD),
+    ctypes.c_void_p, wt.DWORD, ctypes.POINTER(ctypes.c_void_p),
+    ctypes.POINTER(wt.DWORD), ctypes.POINTER(wt.BOOL), wt.DWORD]
+_credui.CredUIPromptForWindowsCredentialsW.restype = wt.DWORD
+
+_credui.CredUnPackAuthenticationBufferW.argtypes = [
+    wt.DWORD, ctypes.c_void_p, wt.DWORD,
+    wt.LPWSTR, ctypes.POINTER(wt.DWORD),
+    wt.LPWSTR, ctypes.POINTER(wt.DWORD),
+    wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+_credui.CredUnPackAuthenticationBufferW.restype = wt.BOOL
+
+# CoTaskMemFree 显式钉住签名：不钉的话 ctypes 靠默认推断，虽然这条路径传的是
+# c_void_p 实例、推断结果也对，但清内存这种一步错就丢凭据的地方不值得赌推断。
+_ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+_ole32.CoTaskMemFree.restype = None
 
 
 # ---------------------------------------------------------------- 凭据：DPAPI
@@ -215,13 +249,10 @@ def delete_credential() -> bool:
 
 def prompt_credential(message: str = "", caption: str = "DSH 虚拟桌面"
                       ) -> Optional[Credential]:
-    """弹 Windows 标准凭据框。用户取消返回 None。"""
-    _credui.CredUIPromptForWindowsCredentialsW.argtypes = [
-        ctypes.POINTER(_CREDUI_INFOW), wt.DWORD, ctypes.POINTER(wt.DWORD),
-        ctypes.c_void_p, wt.DWORD, ctypes.POINTER(ctypes.c_void_p),
-        ctypes.POINTER(wt.DWORD), ctypes.POINTER(wt.DWORD),
-        ctypes.POINTER(wt.BOOL)]
-    _credui.CredUIPromptForWindowsCredentialsW.restype = wt.DWORD
+    """弹 Windows 标准凭据框。用户取消返回 None。
+
+    函数签名在模块级绑定（见文件上方「函数签名」一节），这里不再重复赋值。
+    """
 
     if not message:
         message = ("DSH 需要一次你的 Windows 密码，用来创建隔离的虚拟桌面。\n"
@@ -247,13 +278,6 @@ def prompt_credential(message: str = "", caption: str = "DSH 虚拟桌面"
         return None  # 1223 = 用户取消
 
     try:
-        _credui.CredUnPackAuthenticationBufferW.argtypes = [
-            wt.DWORD, ctypes.c_void_p, wt.DWORD,
-            wt.LPWSTR, ctypes.POINTER(wt.DWORD),
-            wt.LPWSTR, ctypes.POINTER(wt.DWORD),
-            wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
-        _credui.CredUnPackAuthenticationBufferW.restype = wt.BOOL
-
         u = ctypes.create_unicode_buffer(514)
         un = wt.DWORD(len(u))
         d = ctypes.create_unicode_buffer(514)
@@ -268,18 +292,155 @@ def prompt_credential(message: str = "", caption: str = "DSH 虚拟桌面"
         return Credential(user=u.value, domain=d.value, password=p.value)
     finally:
         if out_buf:
-            _k32.CoTaskMemFree(out_buf)
+            # 清内存失败不该让已经解包出来的凭据作废 —— 再兜一层。
+            try:
+                _ole32.CoTaskMemFree(out_buf)
+            except Exception:
+                pass
+
+
+def current_account() -> tuple[str, str]:
+    """当前会话的环境变量身份 —— (user, domain)。
+
+    这是宿主的默认值，不是最终答案：微软账户和工作账户下，这个组合登不进去。
+    要能用的写法，用 account_identity()。
+    """
+    return (os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", ""))
+
+
+ACCOUNT_LOCAL = "local"
+ACCOUNT_MSA = "microsoft"
+ACCOUNT_ENTRA = "entra"
+ACCOUNT_DOMAIN = "ad"
+
+
+def _powershell_value(command: str, timeout: float = 10.0) -> str:
+    """跑一小段 PowerShell 取一个值。取不到就返回空串，不抛异常。"""
+    pwsh = shutil.which("pwsh") or shutil.which("powershell")
+    if not pwsh:
+        return ""
+    try:
+        r = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True, timeout=timeout,
+            creationflags=0x08000000 if os.name == "nt" else 0)
+    except Exception:
+        return ""
+    raw = r.stdout or b""
+    # 子进程输出编码跟着控制台走：pwsh 可能是 UTF-8，powershell.exe 常见 GBK。
+    # 逐个试，解不开就当取不到，不要让一次编码异常把 setup 打断。
+    for enc in ("utf-8", "gbk", "utf-16-le"):
+        try:
+            return raw.decode(enc).strip()
+        except UnicodeDecodeError:
+            continue
+    return ""
+
+
+def account_identity() -> dict:
+    """判定当前账户属于哪一类，并给出能通过 LogonUser 的写法。
+
+    三类账户的写法不一样：
+      本地账户        COMPUTERNAME\\用户名
+      微软账户        MicrosoftAccount\\邮箱
+      工作或学校账户  AzureAD\\邮箱
+
+    判据是 Win32_UserAccount 的 Domain 字段，一次 WMI 查询就够，不用逐个试。
+    只该在 setup 时调：WMI 要一秒上下，status 这种高频路径不该付这个钱。
+    """
+    user = os.environ.get("USERNAME", "")
+    machine = os.environ.get("COMPUTERNAME", "")
+    ad_domain = os.environ.get("USERDOMAIN", "")
+
+    dom = _powershell_value(
+        "$m=Get-CimInstance Win32_UserAccount -Filter "
+        "\"Name='$env:USERNAME'\" -ErrorAction SilentlyContinue | "
+        "Select-Object -First 1; if($m){$m.Domain}else{''}")
+    upn = _powershell_value("whoami /upn")
+    if "@" not in upn:
+        upn = ""
+
+    kind = ACCOUNT_LOCAL
+    login_user, login_domain = user, machine
+    if dom.lower() == "microsoftaccount":
+        kind, login_user, login_domain = ACCOUNT_MSA, (upn or user), "MicrosoftAccount"
+    elif dom.lower() == "azuread":
+        kind, login_user, login_domain = ACCOUNT_ENTRA, (upn or user), "AzureAD"
+    elif dom and machine and dom.lower() != machine.lower() and dom.upper() != "WORKGROUP":
+        kind, login_user, login_domain = ACCOUNT_DOMAIN, user, (ad_domain or dom)
+
+    return {
+        "kind": kind,
+        "user": login_user,
+        "domain": login_domain,
+        "display": f"{login_domain}\\{login_user}" if login_domain else login_user,
+        "account_domain_field": dom,
+        "upn": upn,
+    }
+
+
+def account_kind_of(cred: "Credential") -> str:
+    """从存下来的凭据反推账户类型，不查系统。"""
+    d = (cred.domain or "").lower()
+    if d == "microsoftaccount":
+        return ACCOUNT_MSA
+    if d == "azuread":
+        return ACCOUNT_ENTRA
+    machine = (os.environ.get("COMPUTERNAME") or "").lower()
+    if d and machine and d != machine:
+        return ACCOUNT_DOMAIN
+    return ACCOUNT_LOCAL
+
+
+def platform_info() -> dict:
+    """当前 Windows 版本，以及虚拟桌面实际绑上的是哪一套接口。
+
+    vdm 那层按候选列表逐一探测，所以「按版本猜的档」和「真绑上的档」可能不是
+    同一个。出问题先看这里报的 variant 和 attempts。
+    """
+    v = sys.getwindowsversion()
+    info = {
+        "windows_version": f"{v.major}.{v.minor}.{v.build}",
+        "windows_build": v.build,
+    }
+    try:
+        from windows_mcp.vdm import core as vdm_core
+
+        snap = vdm_core.vdm_info()
+        info.update({
+            "vdm_tier": snap["tier"],
+            "vdm_ubr": snap["ubr"],
+            "vdm_variant": snap["variant"],
+            "vdm_variant_label": snap["label"],
+            "vdm_iid": snap["iid"],
+            "vdm_hmonitor": snap["hmon"],
+            "vdm_verified": snap["verified"],
+            "vdm_attempts": snap["attempts"],
+            "vdm_candidates": snap["candidates"],
+        })
+    except Exception as exc:
+        info["vdm_unavailable"] = f"{type(exc).__name__}: {exc}"
+    return info
 
 
 def verify_credential(c: Credential, logon_type: int = LOGON32_LOGON_NETWORK
                       ) -> tuple[bool, int]:
-    """LogonUserW 验证。返回 (ok, error)"""
+    """LogonUserW 验证。返回 (ok, error)。
+
+    **调用约定：一次用户交互只许调一次。** 每次失败都计一次账户锁定计数，
+    本机默认策略是 10 次 / 10 分钟观察窗 / 锁 10 分钟（`net accounts` 可查）。
+    为了兼容「用户名可能有几种写法」在一次弹框后循环试多组，两次弹框就能把
+    账户撞锁 —— 锁定期内任何新登录（包括子会话）都建不了，而已登录的桌面
+    不受影响，所以表现会非常迷惑。用户名请用 account_identity() 取，别猜。
+    """
     _adv.LogonUserW.argtypes = [wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR,
                                 wt.DWORD, wt.DWORD,
                                 ctypes.POINTER(wt.HANDLE)]
     _adv.LogonUserW.restype = ctypes.c_bool
     h = wt.HANDLE()
-    ok = _adv.LogonUserW(ctypes.c_wchar_p(c.user), ctypes.c_wchar_p(c.domain),
+    # domain 为空按 NULL 传：微软账户 / 工作账户用邮箱登录时就该这样。
+    dom = c.domain or None
+    ok = _adv.LogonUserW(ctypes.c_wchar_p(c.user), ctypes.c_wchar_p(dom),
                          ctypes.c_wchar_p(c.password), logon_type, 0,
                          ctypes.byref(h))
     err = ctypes.get_last_error()
@@ -524,15 +685,29 @@ def capabilities() -> dict:
     el = find_child_explorer()
     cred = load_credential()
     runtimes = find_bundled_runtimes()
+    enabled = child_sessions_enabled()
+    user, domain = current_account()
 
+    # can_create_session 以前要求「有凭据 + WTS 子会话开关开着」同时成立，这两件事
+    # 其实是分开的：child 路线走 RDP 控件的 ConnectToChildSession（本机
+    # put_Property 返回 0x0，属性被接受），host_rdp.ps1 在 child 模式下根本不调
+    # WTSEnableChildSessions；而 WTSEnableChildSessions 需要管理员，普通权限的
+    # 插件进程开不了。拿它一票否决的结果就是 status 说「不能建」、start 却可能
+    # 真能建，两个接口自相矛盾。所以这里只看凭据，开关状态单独报并说明影响面。
     return {
-        "child_sessions_enabled": child_sessions_enabled(),
+        "child_sessions_enabled": enabled,
         "child_session_id": get_child_session_id(),
         "child_explorer": ({"session": el[0], "pid": el[1]} if el else None),
         "credential_saved": cred is not None,
         "credential_user": (str(cred) if cred else None),
+        "current_account": f"{domain}\\{user}",
         "script_runtimes": sorted(runtimes.keys()),
-        "can_create_session": bool(cred) and child_sessions_enabled(),
+        "can_create_session": cred is not None,
+        "can_create_session_note": (
+            None if enabled else
+            "WTS 子会话开关是关的（WTSEnableChildSessions 需要管理员）。这只影响 "
+            "shadow 接入方式；child 路线仍会尝试，能不能成以 start 的实际结果为准。"
+        ),
         "can_inject": el is not None,
         "needs_password": cred is None,
         "host_running": host_running(),
@@ -825,8 +1000,6 @@ def start_host(width: int = 1280, height: int = 720,
     安装确认框这类会阻塞自动化的东西）。父会话看不见子会话的窗口，这层代理是
     唯一能碰到那些对话框的手段。``guard_close_dialogs=False`` 只挂载不关窗。
     """
-    import subprocess
-
     if host_running():
         el = find_child_explorer()
         sid, pid = el  # type: ignore[misc]
@@ -874,6 +1047,10 @@ def start_host(width: int = 1280, height: int = 720,
         "-ReadyFile", ready_file,
         "-StopFile", stop_file,
         "-Width", str(width), "-Height", str(height),
+        # 身份用凭据里存的那份。宿主原来自己取环境变量，遇到微软账户或工作账户
+        # 会拿 COMPUTERNAME\用户名 去连，密码对也登不进去。
+        "-User", (cred.user or ""),
+        "-Domain", (cred.domain or ""),
         # [bool] 参数只接受真正的布尔值或数字。从 subprocess 传进来的每个
         # token 都是字符串，所以 "$true" 会以字面量 "System.String '$true'"
         # 到达，参数绑定直接失败（"无法将值 System.String 转换为 System.Boolean"）。

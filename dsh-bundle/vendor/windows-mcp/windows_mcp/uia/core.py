@@ -1848,7 +1848,7 @@ def SetProcessDpiAwareness(dpiAwareness: int):
             pass
 
 
-# Ensure DPI-aware coordinates at module load (before any UIA calls)
+# 坐标按每显示器 DPI 感知取，在导入时设好，晚于任何 UIA 调用就没有意义。
 SetProcessDpiAwareness(ProcessDpiAwareness.PerMonitorDpiAware)
 
 
@@ -2700,8 +2700,7 @@ def AddPropertyChangedEventHandler(
     # The signature in IUIAutomation is: HRESULT AddPropertyChangedEventHandler(ptr_element, scope, ptr_cacheRequest, ptr_handler, ptr_propertyArray)
     # The last arg is SAFEARRAY(int)
 
-    # We might need to manually convert list to SAFEARRAY or rely on comtypes.
-    # For now, let's pass a tuple/list and see if comtypes marshals it.
+    # SAFEARRAY(int) 这里不做手工转换，直接交给 comtypes 编组。
     _AutomationClient.instance().IUIAutomation.AddPropertyChangedEventHandler(
         element, scope, cacheRequest, handler, propertyArray
     )

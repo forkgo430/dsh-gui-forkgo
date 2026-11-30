@@ -43,6 +43,20 @@ logger.setLevel(logging.INFO)
 
 import windows_mcp.uia as uia  # noqa: E402
 
+
+def _control_type_at(x: int, y: int) -> int | None:
+    """(x, y) 处 UIA 元素的 ControlType，取不到返回 None。"""
+    try:
+        element = uia.ControlFromPoint(x, y)
+    except Exception:
+        return None
+    if element is None:
+        return None
+    try:
+        return int(element.ControlType)
+    except Exception:
+        return None
+
 # Key name aliases for shortcut keys that differ from UIA SpecialKeyNames
 _KEY_ALIASES = {
     "backspace": "Back",
@@ -791,18 +805,48 @@ class Desktop:
             )
 
     @staticmethod
-    def _modal_dialog_warning(x: int, y: int) -> str:
-        """Name the modal dialog that would swallow a click at (x, y), if any (#557)."""
+    def _click_target_warning(x: int, y: int) -> str:
+        """点下去之前先看这一点下面是什么，把「点了等于没点」说出来。
+
+        两种白点：窗口被模态对话框禁用（#557）；点落在对话框自己的背景上，
+        而不是它上面的按钮。后者只看对话框内部，普通点击不加判断，避免每一下
+        都多一次 UIA 查询。
+        """
         try:
             root = win32gui.GetAncestor(win32gui.WindowFromPoint((x, y)), win32con.GA_ROOT)
-            if not root or win32gui.IsWindowEnabled(root):
-                return ""
-            popup = win32gui.GetWindow(root, win32con.GW_ENABLEDPOPUP)
-            title = win32gui.GetWindowText(popup) if popup != root else ""
-            dialog = f"the modal dialog '{title}'" if title else "an open modal dialog"
-            return f"Warning: the window there is disabled by {dialog}, so the click went nowhere."
         except Exception:
             return ""
+        if not root:
+            return ""
+        title = win32gui.GetWindowText(root)
+        try:
+            enabled = win32gui.IsWindowEnabled(root)
+        except Exception:
+            return ""
+
+        if not enabled:
+            popup = win32gui.GetWindow(root, win32con.GW_ENABLEDPOPUP)
+            blocker = win32gui.GetWindowText(popup) if popup != root else title
+            dialog = f"the modal dialog '{blocker}'" if blocker else "an open modal dialog"
+            return f"Warning: the window there is disabled by {dialog}, so the click went nowhere."
+
+        try:
+            class_name = win32gui.GetClassName(root)
+            owner = win32gui.GetWindow(root, win32con.GW_OWNER)
+        except Exception:
+            return ""
+        if class_name != "#32770" and not owner:
+            return ""
+
+        control_type = _control_type_at(x, y)
+        # Window(50032) 与 Pane(50033) 是容器，点在上面不触发任何动作。
+        if control_type not in (50032, 50033):
+            return ""
+        where = f"the dialog '{title}'" if title else "an open dialog"
+        return (
+            f"Warning: that point is the background of {where}, not a control on it, "
+            f"so nothing will happen. Point at a button inside it, or close it first."
+        )
 
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         owner = get_controller()
@@ -817,7 +861,7 @@ class Desktop:
             uia.SetCursorPos(x, y)
             return ""
         # Ask before clicking: a click that opens its own dialog must not look blocked.
-        blocked = self._modal_dialog_warning(x, y)
+        blocked = self._click_target_warning(x, y)
         control_overlay.ripple(x, y)
         match button:
             case "left":

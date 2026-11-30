@@ -72,7 +72,7 @@ class IVirtualDesktopManager(IUnknown):
     ]
 
 
-# Internal COM Interfaces for Windows 11
+# 内部接口：ImmersiveShell 提供，Win10 与 Win11 共用入口
 CLSID_ImmersiveShell = GUID("{C2F03A33-21F5-47FA-B4BB-156362A2F239}")
 CLSID_VirtualDesktopManagerInternal = GUID("{C5E0CDCA-7B6E-41B2-9FC4-D93975CC467B}")
 IID_IServiceProvider = GUID("{6D5140C1-7436-11CE-8034-00AA006009FA}")
@@ -141,31 +141,97 @@ def delete_hstring(hs):
         _WindowsDeleteString(hs)
 
 
-# Interface definitions depend on build number
+# ---------------------------------------------------------------- 版本表
+# 这套接口没有公开头文件。微软在相邻两代 Windows 之间换过 IID，也换过方法签名，
+# 而且换的时间点落在某个累积更新的 UBR 上，不是干净的 build 边界。硬编码一个
+# 猜测的后果是「QueryService 成功、调用行为诡异」，比直接失败难查得多。
+#
+# 所以改成「按 build 排候选、用 QueryService 试」：失败的 QueryService 什么都不
+# 写，没有副作用，可以安全地逐个试。
+#
+# IID 与 vtable 形状对照两个独立实现，两边在 22000–22482 和 22631+ 上一致，只有
+# 22H2 后期版本有分歧，所以 22621 把两套都排进候选：
+#   FuPeiJiang/VD.ahk（alpha，按 build + UBR 建表）
+#   ramensoftware/windhawk-mods · virtual-desktop-helper（五档）
 BUILD = sys.getwindowsversion().build
 
-if BUILD >= 26100:
-    IID_IVirtualDesktopManagerInternal = GUID("{53F5CA0B-158F-4124-900C-057158060B27}")
-    IID_IVirtualDesktop = GUID("{3F07F4BE-B107-441A-AF0F-39D82529072C}")
-elif BUILD >= 22621:
-    IID_IVirtualDesktopManagerInternal = GUID("{A3175F2D-239C-4BD2-8AA0-EEBA8B0B138E}")
-    IID_IVirtualDesktop = GUID("{3F07F4BE-B107-441A-AF0F-39D82529072C}")
-else:
-    # Windows 10 (Build 19041+)
-    IID_IVirtualDesktopManagerInternal = GUID("{F31574D6-B682-4CDC-BD56-1827860ABEC6}")
-    IID_IVirtualDesktop = GUID("{FF72FFDD-BE7E-43FC-9C03-AD81681E88E4}")
+
+def _read_ubr() -> int | None:
+    """累积更新号。sys.getwindowsversion() 不给这个，只能读注册表。
+
+    取不到就返回 None，代表「不知道」，不是「等于 0」：22H2 早期那一格要靠它
+    判断，拿 0 当默认值会把所有 22H2 都判成早期版本。
+    """
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        ) as key:
+            return int(winreg.QueryValueEx(key, "UBR")[0])
+    except Exception:
+        return None
 
 
-class IVirtualDesktop(IUnknown):
-    _iid_ = IID_IVirtualDesktop
-    # Methods for 22621+
-    _methods_ = [
-        STDMETHOD(HRESULT, "IsViewVisible", (POINTER(IUnknown), POINTER(UINT))),  # IApplicationView
-        COMMETHOD([], HRESULT, "GetID", (["out"], POINTER(GUID), "pGuid")),
-        COMMETHOD([], HRESULT, "GetName", (["out"], POINTER(HSTRING), "pName")),
-        COMMETHOD([], HRESULT, "GetWallpaperPath", (["out"], POINTER(HSTRING), "pPath")),
-        COMMETHOD([], HRESULT, "IsRemote", (["out"], POINTER(HWND), "pW")),
-    ]
+UBR = _read_ubr()
+
+
+def build_tier(build: int | None = None) -> str:
+    b = BUILD if build is None else build
+    if b >= 28000:
+        return "26H1(28000+)"
+    if b >= 26100:
+        return "24H2/25H2(26100+)"
+    if b >= 22631:
+        return "23H2(22631+)"
+    if b >= 22621:
+        return "22H2(22621)"
+    if b >= 22000:
+        return "21H2(22000-22620)"
+    if b >= 20348:
+        return "Server2022(20348-21999)"
+    return "Win10(19041+)"
+
+
+BUILD_TIER = build_tier()
+
+
+# 桌面对象：四套 IID，方法表一样。comtypes 要求每个具体类自带 _iid_，
+# 继承带不过来，所以表只写一份、每类各挂一次。
+# 对外只需要 IsViewVisible 与 GetID。原来还声明了 GetName / GetWallpaperPath /
+# IsRemote，三者在 19045 上调用 GetName 直接访问违例，没有调用点、也验证不了，
+# 删掉比留着强。
+_VD_METHODS = (
+    STDMETHOD(HRESULT, "IsViewVisible", (POINTER(IUnknown), POINTER(UINT))),
+    COMMETHOD([], HRESULT, "GetID", (["out"], POINTER(GUID), "pGuid")),
+)
+
+
+class IVirtualDesktop_19041(IUnknown):
+    _iid_ = GUID("{FF72FFDD-BE7E-43FC-9C03-AD81681E88E4}")
+    _methods_ = _VD_METHODS
+
+
+class IVirtualDesktop_20348(IUnknown):
+    _iid_ = GUID("{62FDF88B-11CA-4AFB-8BD8-2296DFAE49E2}")
+    _methods_ = _VD_METHODS
+
+
+class IVirtualDesktop_22000(IUnknown):
+    _iid_ = GUID("{536D3495-B208-4CC9-AE26-DE8111275BF8}")
+    _methods_ = _VD_METHODS
+
+
+class IVirtualDesktop_22631(IUnknown):
+    _iid_ = GUID("{3F07F4BE-B107-441A-AF0F-39D82529072C}")
+    _methods_ = _VD_METHODS
+
+
+# 解析完成前先用 Win10 那套。_bind_internal() 会把这两个名字换成解析结果，
+# 上层一直按 core.IVirtualDesktop 取值，不用关心到底绑了哪一套。
+IVirtualDesktop = IVirtualDesktop_19041
+IID_IVirtualDesktop = IVirtualDesktop._iid_
 
 
 # Needed placeholders
@@ -173,207 +239,221 @@ class IApplicationView(IUnknown):
     _iid_ = GUID("{372E1D3B-38D3-42E4-A15B-8AB2B178F513}")  # Generic match
 
 
-class IVirtualDesktopManagerInternal(IUnknown):
-    _iid_ = IID_IVirtualDesktopManagerInternal
-    if BUILD >= 26100:
-        _methods_ = [
-            COMMETHOD([], HRESULT, "GetCount", (["out"], POINTER(UINT), "pCount")),
-            STDMETHOD(
-                HRESULT,
-                "MoveViewToDesktop",
-                (POINTER(IApplicationView), POINTER(IVirtualDesktop)),
-            ),
-            STDMETHOD(
-                HRESULT,
-                "CanViewMoveDesktops",
-                (POINTER(IApplicationView), POINTER(UINT)),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "GetCurrentDesktop",
-                (["out"], POINTER(POINTER(IVirtualDesktop)), "pDesktop"),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "GetDesktops",
-                (["out"], POINTER(POINTER(IObjectArray)), "array"),
-            ),
-            STDMETHOD(
-                HRESULT,
-                "GetAdjacentDesktop",
-                (POINTER(IVirtualDesktop), UINT, POINTER(POINTER(IVirtualDesktop))),
-            ),
-            STDMETHOD(HRESULT, "SwitchDesktop", (POINTER(IVirtualDesktop),)),
-            STDMETHOD(
-                HRESULT,
-                "SwitchDesktopAndMoveForegroundView",
-                (POINTER(IVirtualDesktop),),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "CreateDesktopW",
-                (["out"], POINTER(POINTER(IVirtualDesktop)), "pDesktop"),
-            ),
-            STDMETHOD(HRESULT, "MoveDesktop", (POINTER(IVirtualDesktop), UINT)),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "RemoveDesktop",
-                (["in"], POINTER(IVirtualDesktop), "destroyDesktop"),
-                (["in"], POINTER(IVirtualDesktop), "fallbackDesktop"),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "FindDesktop",
-                (["in"], POINTER(GUID), "pGuid"),
-                (["out"], POINTER(POINTER(IVirtualDesktop)), "pDesktop"),
-            ),
-            STDMETHOD(
-                HRESULT,
-                "GetDesktopSwitchIncludeExcludeViews",
-                (
-                    POINTER(IVirtualDesktop),
-                    POINTER(POINTER(IObjectArray)),
-                    POINTER(POINTER(IObjectArray)),
-                ),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "SetName",
-                (["in"], POINTER(IVirtualDesktop), "pDesktop"),
-                (["in"], HSTRING, "name"),
-            ),
-            # Others omitted for now
-        ]
-    elif BUILD >= 22621:
-        _methods_ = [
-            COMMETHOD([], HRESULT, "GetCount", (["out"], POINTER(UINT), "pCount")),
-            STDMETHOD(
-                HRESULT,
-                "MoveViewToDesktop",
-                (POINTER(IApplicationView), POINTER(IVirtualDesktop)),
-            ),
-            STDMETHOD(
-                HRESULT,
-                "CanViewMoveDesktops",
-                (POINTER(IApplicationView), POINTER(UINT)),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "GetCurrentDesktop",
-                (["out"], POINTER(POINTER(IVirtualDesktop)), "pDesktop"),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "GetDesktops",
-                (["out"], POINTER(POINTER(IObjectArray)), "array"),
-            ),
-            STDMETHOD(
-                HRESULT,
-                "GetAdjacentDesktop",
-                (POINTER(IVirtualDesktop), UINT, POINTER(POINTER(IVirtualDesktop))),
-            ),
-            STDMETHOD(HRESULT, "SwitchDesktop", (POINTER(IVirtualDesktop),)),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "CreateDesktopW",
-                (["out"], POINTER(POINTER(IVirtualDesktop)), "pDesktop"),
-            ),
-            STDMETHOD(HRESULT, "MoveDesktop", (POINTER(IVirtualDesktop), UINT)),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "RemoveDesktop",
-                (["in"], POINTER(IVirtualDesktop), "destroyDesktop"),
-                (["in"], POINTER(IVirtualDesktop), "fallbackDesktop"),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "FindDesktop",
-                (["in"], POINTER(GUID), "pGuid"),
-                (["out"], POINTER(POINTER(IVirtualDesktop)), "pDesktop"),
-            ),
-            STDMETHOD(
-                HRESULT,
-                "GetDesktopSwitchIncludeExcludeViews",
-                (
-                    POINTER(IVirtualDesktop),
-                    POINTER(POINTER(IObjectArray)),
-                    POINTER(POINTER(IObjectArray)),
-                ),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "SetName",
-                (["in"], POINTER(IVirtualDesktop), "pDesktop"),
-                (["in"], HSTRING, "name"),
-            ),
-        ]
-    else:
-        # Windows 10
-        _methods_ = [
-            COMMETHOD([], HRESULT, "GetCount", (["out"], POINTER(UINT), "pCount")),
-            STDMETHOD(
-                HRESULT,
-                "MoveViewToDesktop",
-                (POINTER(IApplicationView), POINTER(IVirtualDesktop)),
-            ),
-            STDMETHOD(
-                HRESULT,
-                "CanViewMoveDesktops",
-                (POINTER(IApplicationView), POINTER(UINT)),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "GetCurrentDesktop",
-                (["out"], POINTER(POINTER(IVirtualDesktop)), "pDesktop"),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "GetDesktops",
-                (["out"], POINTER(POINTER(IObjectArray)), "array"),
-            ),
-            STDMETHOD(
-                HRESULT,
-                "GetAdjacentDesktop",
-                (POINTER(IVirtualDesktop), UINT, POINTER(POINTER(IVirtualDesktop))),
-            ),
-            STDMETHOD(HRESULT, "SwitchDesktop", (POINTER(IVirtualDesktop),)),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "CreateDesktopW",
-                (["out"], POINTER(POINTER(IVirtualDesktop)), "pDesktop"),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "RemoveDesktop",
-                (["in"], POINTER(IVirtualDesktop), "destroyDesktop"),
-                (["in"], POINTER(IVirtualDesktop), "fallbackDesktop"),
-            ),
-            COMMETHOD(
-                [],
-                HRESULT,
-                "FindDesktop",
-                (["in"], POINTER(GUID), "pGuid"),
-                (["out"], POINTER(POINTER(IVirtualDesktop)), "pDesktop"),
-            ),
-            # No SetName on this interface for Win10 typically
-        ]
+def _manager_methods(D, *, hmon=False, include_exclude=True,
+                     move_desktop=True, naming=True, switch_and_move=False):
+    """按形状拼 IVirtualDesktopManagerInternal 的方法表。
 
+    hmon            GetCount / GetCurrentDesktop / GetDesktops 多收一个 HMONITOR
+    include_exclude 有 GetDesktopSwitchIncludeExcludeViews
+    move_desktop    有 MoveDesktop
+    naming          有 SetName
+    switch_and_move 有 SwitchDesktopAndMoveForegroundView
+    """
+    mon = (["in"], HWND, "hMon")
+    pre = [mon] if hmon else []
+    methods = [
+        COMMETHOD([], HRESULT, "GetCount", *pre,
+                  (["out"], POINTER(UINT), "pCount")),
+        STDMETHOD(HRESULT, "MoveViewToDesktop",
+                  (POINTER(IApplicationView), POINTER(D))),
+        STDMETHOD(HRESULT, "CanViewMoveDesktops",
+                  (POINTER(IApplicationView), POINTER(UINT))),
+        COMMETHOD([], HRESULT, "GetCurrentDesktop", *pre,
+                  (["out"], POINTER(POINTER(D)), "pDesktop")),
+        COMMETHOD([], HRESULT, "GetDesktops", *pre,
+                  (["out"], POINTER(POINTER(IObjectArray)), "array")),
+        STDMETHOD(HRESULT, "GetAdjacentDesktop",
+                  (POINTER(D), UINT, POINTER(POINTER(D)))),
+        STDMETHOD(HRESULT, "SwitchDesktop", (POINTER(D),)),
+    ]
+    if switch_and_move:
+        methods.append(
+            STDMETHOD(HRESULT, "SwitchDesktopAndMoveForegroundView", (POINTER(D),)))
+    methods.append(
+        COMMETHOD([], HRESULT, "CreateDesktopW",
+                  (["out"], POINTER(POINTER(D)), "pDesktop")))
+    if move_desktop:
+        methods.append(STDMETHOD(HRESULT, "MoveDesktop", (POINTER(D), UINT)))
+    methods += [
+        COMMETHOD([], HRESULT, "RemoveDesktop",
+                  (["in"], POINTER(D), "destroyDesktop"),
+                  (["in"], POINTER(D), "fallbackDesktop")),
+        COMMETHOD([], HRESULT, "FindDesktop",
+                  (["in"], POINTER(GUID), "pGuid"),
+                  (["out"], POINTER(POINTER(D)), "pDesktop")),
+    ]
+    if include_exclude:
+        methods.append(
+            STDMETHOD(HRESULT, "GetDesktopSwitchIncludeExcludeViews",
+                      (POINTER(D), POINTER(POINTER(IObjectArray)),
+                       POINTER(POINTER(IObjectArray)))))
+    if naming:
+        methods.append(
+            COMMETHOD([], HRESULT, "SetName",
+                      (["in"], POINTER(D), "pDesktop"),
+                      (["in"], HSTRING, "name")))
+    return methods
+
+
+class IVirtualDesktopManagerInternal_19041(IUnknown):
+    _iid_ = GUID("{F31574D6-B682-4CDC-BD56-1827860ABEC6}")
+    _methods_ = _manager_methods(
+        IVirtualDesktop_19041, include_exclude=False,
+        move_desktop=False, naming=False)
+
+
+class IVirtualDesktopManagerInternal_20348(IUnknown):
+    _iid_ = GUID("{094AFE11-44F2-4BA0-976F-29A97E263EE0}")
+    _methods_ = _manager_methods(IVirtualDesktop_20348, hmon=True)
+
+
+class IVirtualDesktopManagerInternal_22000(IUnknown):
+    _iid_ = GUID("{B2F925B9-5A0F-4D2E-9F4D-2B1507593C10}")
+    _methods_ = _manager_methods(IVirtualDesktop_22000, hmon=True)
+
+
+class IVirtualDesktopManagerInternal_22631(IUnknown):
+    _iid_ = GUID("{A3175F2D-239C-4BD2-8AA0-EEBA8B0B138E}")
+    _methods_ = _manager_methods(IVirtualDesktop_22631)
+
+
+class IVirtualDesktopManagerInternal_26100(IUnknown):
+    _iid_ = GUID("{53F5CA0B-158F-4124-900C-057158060B27}")
+    _methods_ = _manager_methods(IVirtualDesktop_22631, switch_and_move=True)
+
+
+# verified 只表示「在这台机器上真跑过」，不表示「一定对」。
+_VARIANTS = {
+    "19041": {"manager": IVirtualDesktopManagerInternal_19041,
+              "desktop": IVirtualDesktop_19041, "hmon": False,
+              "verified": True, "label": "Win10 19041+"},
+    "20348": {"manager": IVirtualDesktopManagerInternal_20348,
+              "desktop": IVirtualDesktop_20348, "hmon": True,
+              "verified": False, "label": "Server2022 / Win10 20348"},
+    "22000": {"manager": IVirtualDesktopManagerInternal_22000,
+              "desktop": IVirtualDesktop_22000, "hmon": True,
+              "verified": False, "label": "Win11 21H2 / 22H2 早期"},
+    "22631": {"manager": IVirtualDesktopManagerInternal_22631,
+              "desktop": IVirtualDesktop_22631, "hmon": False,
+              "verified": False, "label": "Win11 23H2"},
+    "26100": {"manager": IVirtualDesktopManagerInternal_26100,
+              "desktop": IVirtualDesktop_22631, "hmon": False,
+              "verified": False, "label": "Win11 24H2 / 25H2"},
+}
+
+
+def _candidate_order(build: int | None = None, ubr: int | None = None) -> list[str]:
+    """按当前 build 给出要依次尝试的变体。
+
+    顺序本身就是判断：先试最可能的，失败再退。22H2 那格两个实现说法不一
+    （VD.ahk 说 UBR > 2215 之后换了 IID，windhawk 说 22621 一直是新的那个），
+    所以两套都排进去，让 QueryService 自己说哪个对。
+    """
+    b = BUILD if build is None else build
+    r = UBR if ubr is None else ubr
+    if b >= 28000:
+        # 26H1 是另一条分支（硬件优化版），没有公开资料说它换了 IID。
+        # 先按 24H2 试；失败退 23H2。
+        return ["26100", "22631"]
+    if b >= 26100:
+        return ["26100", "22631"]
+    if b >= 22631:
+        return ["22631", "22000"]
+    if b == 22621 and r and r <= 2215:
+        return ["22000", "22631"]
+    if b >= 22621:
+        return ["22631", "22000"]
+    if b >= 22000:
+        return ["22000"]
+    if b >= 20348:
+        return ["20348"]
+    return ["19041"]
+
+
+class _HMonitorAdapter:
+    """把收 HMONITOR 的那几档，适配成不收的那套调用方式。
+
+    这些 build 的 GetCount / GetCurrentDesktop / GetDesktops 第一个参数是显示器
+    句柄，传 0 表示当前显示器。上层统一按新签名调用，差这一次转换不会报错，
+    只会把上一个寄存器里的残留值当成参数，所以必须在这里补上。
+    """
+
+    __slots__ = ("_raw",)
+
+    def __init__(self, raw):
+        self._raw = raw
+
+    def GetCount(self):
+        return self._raw.GetCount(0)
+
+    def GetCurrentDesktop(self):
+        return self._raw.GetCurrentDesktop(0)
+
+    def GetDesktops(self):
+        return self._raw.GetDesktops(0)
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+
+# 解析结果。status 从这里读，出问题先看它。绑定前 label 是空，探测失败时也只有 attempts。
+RESOLVED = {
+    "variant": None,
+    "label": None,
+    "iid": None,
+    "hmon": None,
+    "verified": None,
+    "attempts": [],
+}
+
+# 解析前先指向 Win10 那套，_bind_internal() 会把它们换掉。
+IVirtualDesktopManagerInternal = IVirtualDesktopManagerInternal_19041
+IID_IVirtualDesktopManagerInternal = IVirtualDesktopManagerInternal._iid_
+
+
+def _bind_internal(service_provider):
+    """按候选顺序绑定内部管理器，返回可直接用的对象（失败返回 None）。"""
+    attempts = []
+    for key in _candidate_order():
+        variant = _VARIANTS[key]
+        try:
+            unk = service_provider.QueryService(
+                byref(CLSID_VirtualDesktopManagerInternal),
+                byref(variant["manager"]._iid_))
+            raw = unk.QueryInterface(variant["manager"])
+        except Exception as exc:
+            attempts.append({"variant": key, "result": f"{type(exc).__name__}: {exc}"})
+            continue
+
+        globals()["IVirtualDesktop"] = variant["desktop"]
+        globals()["IID_IVirtualDesktop"] = variant["desktop"]._iid_
+        globals()["IVirtualDesktopManagerInternal"] = variant["manager"]
+        globals()["IID_IVirtualDesktopManagerInternal"] = variant["manager"]._iid_
+        RESOLVED.update({
+            "variant": key,
+            "label": variant["label"],
+            "iid": str(variant["manager"]._iid_),
+            "hmon": variant["hmon"],
+            "verified": variant["verified"],
+            "attempts": attempts,
+        })
+        return _HMonitorAdapter(raw) if variant["hmon"] else raw
+
+    RESOLVED.update({"variant": None, "label": None, "iid": None,
+                     "hmon": None, "verified": None, "attempts": attempts})
+    return None
+
+
+def vdm_info() -> dict:
+    """给 status 用的一份快照。"""
+    return {
+        "build": BUILD,
+        "ubr": UBR,
+        "tier": BUILD_TIER,
+        "candidates": _candidate_order() if RESOLVED["variant"] is None else None,
+        **{k: RESOLVED[k] for k in ("variant", "label", "iid", "hmon",
+                                    "verified", "attempts")},
+    }
 
 class VirtualDesktopManager:
     """
@@ -386,30 +466,34 @@ class VirtualDesktopManager:
         self._manager = None
         self._internal_manager = None
         try:
-            # Ensure COM is initialized on this thread (RPC_E_CHANGED_MODE or S_OK/S_FALSE)
-            # COINIT_APARTMENTTHREADED = 0x2, COINIT_MULTITHREADED = 0x0
-            # We try standard init.
+            # 同一进程可能已在别的线程初始化过 COM，这里失败可以继续。
             import ctypes
 
             try:
                 ctypes.windll.ole32.CoInitialize(None)
             except Exception:
-                pass  # Already initialized or failed, try proceeding
+                pass
 
             self._manager = comtypes.client.CreateObject(
                 CLSID_VirtualDesktopManager, interface=IVirtualDesktopManager
             )
 
-            # Initialize Internal Manager
             try:
                 service_provider = comtypes.client.CreateObject(
                     CLSID_ImmersiveShell, interface=IServiceProvider
                 )
-                unk = service_provider.QueryService(
-                    byref(CLSID_VirtualDesktopManagerInternal),
-                    byref(IVirtualDesktopManagerInternal._iid_),
-                )
-                self._internal_manager = unk.QueryInterface(IVirtualDesktopManagerInternal)
+                self._internal_manager = _bind_internal(service_provider)
+                if self._internal_manager is None:
+                    logger.warning(
+                        "虚拟桌面内部接口全部候选都失败，build=%s ubr=%s 试过=%s",
+                        BUILD, UBR, [a["variant"] for a in RESOLVED["attempts"]],
+                    )
+                else:
+                    logger.info(
+                        "虚拟桌面内部接口已绑定 %s（%s，hmon=%s，真机验证过=%s）",
+                        RESOLVED["variant"], RESOLVED["label"],
+                        RESOLVED["hmon"], RESOLVED["verified"],
+                    )
             except Exception as e:
                 logger.warning(f"Failed to initialize VirtualDesktopManagerInternal: {e}")
                 self._internal_manager = None
@@ -461,7 +545,6 @@ class VirtualDesktopManager:
         Also supports passing the GUID string directly if needed, but prioritizes Name.
         """
         # 1. Get current state (Names and GUIDs)
-        # We need to map Names to GUIDs.
         desktops_map = {}  # Name -> GUID
 
         try:
@@ -510,29 +593,29 @@ class VirtualDesktopManager:
         except Exception as e:
             logger.error(f"Failed to move window to desktop: {e}")
 
-    def create_desktop(self, name: str = None) -> str:
-        """
-        Creates a new virtual desktop and returns its Name.
+    def create_desktop(self, name: str | None = None) -> str:
+        """新建一个桌面，返回它实际的名字。
+
+        名字改不了就宁可不动手：先建再改名，一旦改不了，桌面上会多出一个
+        按名字找不到的空桌面，调用方拿到的还是它自己传进来的那个名字。
         """
         if not self._internal_manager:
             raise RuntimeError("Internal VDM not initialized")
+        if name and not hasattr(self._internal_manager, "SetName"):
+            raise RuntimeError(
+                "这个版本的虚拟桌面接口没有改名方法，建出来的桌面没法按名字"
+                "引用；不传 name 再试。"
+            )
 
         desktop = self._internal_manager.CreateDesktopW()
-        guid = desktop.GetID()
-        guid_str = str(guid)
-
-        # If name is provided, set it immediately
+        guid_str = str(desktop.GetID())
         if name:
-            # We need to use the GUID to rename because we just created it
-            # But the external API returns the Name.
-            # We can try to rename using our helper
             self.rename_desktop_by_guid(guid_str, name)
-            return name
-        else:
-            # If no name provided, determine what its default name is
-            # We can calculate it by checking total count
-            desktops = self.get_all_desktops()
-            return desktops[-1]["name"]  # Assume it's the last one
+
+        for found in self.get_all_desktops():
+            if found["id"] == guid_str:
+                return found["name"]
+        return name or guid_str
 
     def remove_desktop(self, desktop_name: str):
         """
@@ -655,7 +738,6 @@ class VirtualDesktopManager:
                     continue
 
                 guid_str = str(guid)
-                # simple_id = _get_simple_id(guid_str)
 
                 # Get Name from Registry or Fallback
                 reg_name = self._get_name_from_registry(guid_str)
@@ -686,10 +768,8 @@ class VirtualDesktopManager:
         current_desktop = self._internal_manager.GetCurrentDesktop()
         guid = current_desktop.GetID()
         guid_str = str(guid)
-        # simple_id = _get_simple_id(guid_str)
 
-        # We need the index to determine fallback name if registry is empty
-        # But scanning all is easier to reuse logic
+        # 名字与位置都从 get_all_desktops 拿，避免两套编号各说各话。
         all_desktops = self.get_all_desktops()
         for d in all_desktops:
             if d["id"] == guid_str:

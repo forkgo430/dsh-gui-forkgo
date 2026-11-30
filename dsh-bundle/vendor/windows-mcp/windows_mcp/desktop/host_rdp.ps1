@@ -53,7 +53,12 @@ param(
     [int]$Top = -1,
     # child = 现有 ConnectToChildSession；shadow = 豆包那条 ConnectToShadowSession。
     # 收成字符串的理由同 -Visible：-File 调用时参数都按字符串绑定。
-    [string]$SessionMode = "child"
+    [string]$SessionMode = "child",
+    # 登录身份。传了就用，没传才退回环境变量。微软账户要走
+    # MicrosoftAccount\邮箱，工作账户走 AzureAD\邮箱——这两种在
+    # COMPUTERNAME\用户名 这个组合下登不进去。
+    [string]$User = "",
+    [string]$Domain = ""
 )
 
 # 宽容解析，认不出的一律当 child —— 这是默认且唯一验证能跑的那条。
@@ -169,8 +174,8 @@ function Get-Procs([int]$sid) {
     return ($names | Sort-Object -Unique)
 }
 
-$USER = $env:USERNAME
-$DOMAIN = $env:COMPUTERNAME
+$USER = if ($User) { $User } else { $env:USERNAME }
+$DOMAIN = if ($Domain) { $Domain } else { $env:COMPUTERNAME }
 
 Write-Host "宿主启动: $DOMAIN\$USER  子会话 ${Width}x${Height}  可见=$ShowWindow"
 

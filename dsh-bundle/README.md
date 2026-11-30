@@ -14,12 +14,12 @@ DSH 的图形层：用 `@deepseek-ai/dsh-mcp-client` 起一个 stdio MCP 服务�
 ```
 
 包名 `dsh-gui-forkgo`（无 scope，与「WPS 多面手」`dsh-multitool` 同一个风格）。
-改名轨迹：`@local/windows-mcp` → `@local/gui` → **`dsh-gui-forkgo`**，旧包名都已不存在。
+改名轨迹：`@local/windows-mcp` → `@local/gui` → `dsh-gui-forkgo`，旧包名都已不存在。
 `suffix forkgo` 是为了避开 npm 上已被预留的 `dsh-gui`（作者 Caxson，占名不发布）。
 
 ## 提供什么
 
-服务器名固定为 `gui`，**8 个工具**（版本 **1.3.1**）：
+服务器名固定为 `gui`，8 个工具（版本 1.3.1）：
 
 | 工具 | 干什么 | mode / action |
 |---|---|---|
@@ -40,7 +40,7 @@ DSH 的图形层：用 `@deepseek-ai/dsh-mcp-client` 起一个 stdio MCP 服务�
 
 ## 依赖
 
-- **`uvx` 必须在机器上装好**，否则插件行起不来
+- `uvx` 必须在机器上装好，否则插件行起不来
 - 依赖由 uvx 从 PyPI 装（`windows-mcp==0.8.9` 要求 Python `>=3.14`：pywin32、comtypes、dxcam 等）
 
 装 uv（任选一种）：
@@ -51,20 +51,20 @@ winget install --id=astral-sh.uv -e
 powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-装完**重开一个终端**让 PATH 生效，然后 `uvx --version` 确认。
+装完重开一个终端让 PATH 生效，然后 `uvx --version` 确认。
 
 uvx 的位置由 `!!js` 依次探测：`%GUI_UVX%` → `~/.local/bin` → `%UV_INSTALL_DIR%` →
 `%LOCALAPPDATA%\Programs\uv` → `~/.cargo/bin` → chocolatey → `C:\Program Files\uv`。
 都不在就退回裸名 `uvx` 交给 PATH。装在奇葩位置的人设 `GUI_UVX` 指过去即可。
 
-> **报「initial connection or tool synchronization failed」先查这个。**
+> 报「initial connection or tool synchronization failed」先查这个。
 > 这句是 dsh 的兜底文案，真实原因在它下面那行 `cause` 里。
-> 十有八九是没装 uv，或者装了但 PATH 里没有。**关掉再装不会自动重连成功** ——
+> 十有八九是没装 uv，或者装了但 PATH 里没有。关掉再装不会自动重连成功 ，
 > 改完要让插件行重新启用一次（`plugin_manager` 关掉 `include:gui` 再打开）。
 
 ## 本地分支怎么接的
 
-**包本体来自包内 vendor 的源码，依赖仍来自 PyPI。**
+包本体来自包内 vendor 的源码，依赖仍来自 PyPI。
 
 ```yaml
 args: ['--python','3.14','--from','windows-mcp==0.8.9','windows-mcp','serve','--transport','stdio']
@@ -74,13 +74,13 @@ env:
 
 `--from` 钉了版本，别改回裸名。裸 `windows-mcp` 在开发机上一直没事，因为 uv 早缓存了
 当时的解析结果；干净机器会现拉最新版，而上游每个小版本都可能动 CLI 参数和依赖图。
-`vendor` 里的源码树是 0.8.9，pin 必须跟它对齐 —— 升级时两处一起改。
+`vendor` 里的源码树是 0.8.9，pin 必须跟它对齐 ， 升级时两处一起改。
 
 不用 `--from <本地目录>`：uvx 对本地目录的构建缓存不看文件 mtime，改完源码它照样复用上一次构建的产物。实测把整个文案改成中文之后跑起来还是旧文案，而且没有任何提示。`PYTHONPATH` 让源码直接生效，改一行就是一行。
 
-代价是那个目录必须是**全量源码树**（完整的 `windows_mcp/` 包），不能是只放改动文件的覆盖层。PYTHONPATH 一旦命中，同名子模块全部从这里取，缺文件就是 ImportError。
+代价是那个目录必须是全量源码树（完整的 `windows_mcp/` 包），不能是只放改动文件的覆盖层。PYTHONPATH 一旦命中，同名子模块全部从这里取，缺文件就是 ImportError。
 
-路径由 `!!js` 从本包位置反解，不写死绝对路径。写死的话别人 clone 下来装，那个目录不存在，而 dsh 不会报错——它静默落回 PyPI 上游，于是 VirtualDesktop 消失、屏幕提示变回英文。
+路径由 `!!js` 从本包位置反解，不写死绝对路径。写死的话别人 clone 下来装，那个目录不存在，而 dsh 不会报错，它静默落回 PyPI 上游，于是 VirtualDesktop 消失、屏幕提示变回英文。
 
 源码里的改动与实测边界见 `vendor/windows-mcp/README.local.md`。
 
@@ -93,7 +93,7 @@ env:
 
 改完在插件页重新启用 `include:gui` 即可热加载。
 
-> **改了 `vendor/windows-mcp` 里的 Python 源码，必须删 `__pycache__` 再重启**，
+> 改了 `vendor/windows-mcp` 里的 Python 源码，必须删 `__pycache__` 再重启，
 > 否则 `.pyc` 旧字节码会盖住新代码，而且毫无征兆：
 >
 > ```powershell
@@ -112,12 +112,12 @@ node selftest.js --no-connect # 只验结构与技能
 
 验的是三件「改对了也看不出来」的事：
 
-1. **包结构** —— `dsh.bundle.patch`、`args` 里没有相对路径、`command` 是 `!!js` 探测出来的
+1. 包结构 ， `dsh.bundle.patch`、`args` 里没有相对路径、`command` 是 `!!js` 探测出来的
    （不许写死某台机器的 uvx 路径）、`--from` 钉了 `windows-mcp==0.8.9`、
    `PYTHONPATH` 指向的是完整源码树而不是增量覆盖层。
-2. **技能 frontmatter** —— `name` 是 kebab-case 且与目录名一致、`description` 不为空。
+2. 技能 frontmatter ， `name` 是 kebab-case 且与目录名一致、`description` 不为空。
    缺 description 时 dsh 会静默不加载，用户只看到「AI 不会用」，没有任何报错。
-3. **连接层** —— 真起 stdio、`initialize`、`tools/list`，确认工具数是 8、8 个名字都在
+3. 连接层 ， 真起 stdio、`initialize`、`tools/list`，确认工具数是 8、8 个名字都在
    （`VirtualDesktop` 与 `IsolatedSession` 都在，说明本地分支生效）、9 个旧工具名
    一个都没重现、每个工具的 `mode` / `action` 枚举齐全、工具名不重复、
    屏幕提示文案是中文、名字合 dsh 字符集。
@@ -131,5 +131,5 @@ git config user.name  "赢容"
 git config user.email "yingrong@local"
 ```
 
-提交信息用 `feat:` / `fix:` / `chore:` + 中文描述，`——` 分隔动作与理由。
+提交信息用 `feat:` / `fix:` / `chore:` + 中文描述，`，` 分隔动作与理由。
 

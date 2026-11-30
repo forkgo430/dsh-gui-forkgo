@@ -147,6 +147,24 @@ def capture_desktop_state(
     }
 
 
+def _screenshot_origin(desktop_state) -> tuple[int, int]:
+    """图像左上角对应的屏幕坐标。
+
+    三种来源，按截图实际是怎么裁的来定：给了 region 就是 region 的左上角；
+    只选了一个显示器就是这个显示器的左上角（多屏时它不是 0,0）；都没给就是
+    虚拟桌面原点 (0,0)。
+    """
+    rect = desktop_state.screenshot_region
+    if rect is not None:
+        return int(rect.left), int(rect.top)
+    indices = desktop_state.screenshot_displays or []
+    if len(indices) == 1:
+        for display in desktop_state.available_displays or []:
+            if display.index == indices[0]:
+                return int(display.bounding_box.left), int(display.bounding_box.top)
+    return 0, 0
+
+
 def build_snapshot_response(
     capture_result: dict[str, object],
     *,
@@ -194,17 +212,26 @@ def build_snapshot_response(
     if desktop_state.screenshot_original_size:
         orig = desktop_state.screenshot_original_size
         scale = desktop_state.screenshot_scale or 1.0
+        origin_x, origin_y = _screenshot_origin(desktop_state)
+        metadata_text += f"Screenshot Size: {orig.to_string()}\n"
+        # 图像原点和缩放要一直说，不只在"缩过"或"裁过"的时候说：只要少报一个，
+        # 调用方就得靠猜把图上像素换算成屏幕坐标，猜错的表现是点偏，不是报错。
+        metadata_text += f"Screenshot Origin: ({origin_x}, {origin_y})\n"
         if scale < 1.0:
             coord_scale = round(1.0 / scale, 6)
             metadata_text += (
-                f"Screenshot Original Size: {orig.to_string()}\n"
-                f"Screenshot Coordinate Scale: {coord_scale} "
-                f"— image pixels are downscaled; multiply every image pixel coordinate by "
-                f"{coord_scale} before passing to Click, Move, Scroll, or any loc= argument "
-                f"(e.g. image pixel (200, 150) → screen coordinate ({round(200 * coord_scale)}, {round(150 * coord_scale)}))\n"
+                f"Screenshot Coordinate Scale: {coord_scale} (image is downscaled)\n"
+                f"Coordinate Mapping: screen = origin + image_pixel / {round(scale, 6)}; "
+                f"e.g. image pixel (200, 150) → screen "
+                f"({round(origin_x + 200 / scale)}, {round(origin_y + 150 / scale)}). "
+                f"UI tree coordinates are already screen coordinates.\n"
             )
-        else:
-            metadata_text += f"Screenshot Size: {orig.to_string()}\n"
+        elif origin_x or origin_y:
+            metadata_text += (
+                f"Coordinate Mapping: screen = origin + image_pixel; e.g. image pixel "
+                f"(200, 150) → screen ({origin_x + 200}, {origin_y + 150}). "
+                f"UI tree coordinates are already screen coordinates.\n"
+            )
     if desktop_state.available_displays:
         metadata_text += "Visible Displays: "
         metadata_text += "; ".join(

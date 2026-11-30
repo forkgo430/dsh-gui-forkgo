@@ -174,7 +174,7 @@ class CachedControlHelper:
         # Optimization: To avoid redundant COM property fetches for the parent node,
         # we only need the Children scope. If TreeScope_Element is omitted,
         # UI Automation only fetches the children and their properties.
-        # We clone the request to avoid modifying shared cache request objects.
+        # 请求对象在调用方之间共享，克隆之后再改。
         req_clone = cache_request.Clone()
         req_clone.TreeScope = TreeScope.TreeScope_Children
         

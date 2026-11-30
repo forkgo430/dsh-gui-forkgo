@@ -53,8 +53,12 @@ def register(
             "管理一个隔离的 Windows 子会话，让 AI 操作电脑时不抢用户的鼠标键盘。"
             "action='status' 报告可用能力：子会话状态、已存凭据、内置脚本运行时、"
             "能不能建会话、宿主在不在跑。"
-            "action='setup' 弹一次 Windows 标准凭据框，密码用当前账户的 DPAPI "
-            "加密后存在本机，之后不再问。"
+            "action='setup' 弹一次 Windows 标准凭据框，按当前账户校验一次，"
+            "密码用当前账户的 DPAPI 加密后存在本机，之后不再问。"
+            "账户类型自动判定：本地账户用 机器名\\用户名，微软账户用 "
+            "MicrosoftAccount\\邮箱，工作账户用 AzureAD\\邮箱；判定不对可以用 "
+            "account 参数直接指定（例如 MicrosoftAccount\\me@outlook.com）。"
+            "框里填的用户名不参与连接。"
             "action='start' 起一个常驻宿主进程建子会话（默认 1280x720），"
             "等 explorer.exe 出现才算就绪，约 16 秒。宿主是独立进程，"
             "插件重载不影响它——子会话的存活就绑在它身上。"
@@ -97,6 +101,7 @@ def register(
         enable: bool | str = True,
         close_dialogs: bool | str = True,
         keep_titles: str = "",
+        account: str = "",
         ctx: Context = None,
     ) -> dict[str, object]:
         act = (action or "status").strip().lower()
@@ -104,6 +109,12 @@ def register(
         if act == "status":
             caps = child_session.capabilities()
             result: dict[str, object] = {"action": "status", **caps}
+            result["platform"] = child_session.platform_info()
+
+            # 存下来的凭据是哪一类账户，看 domain 就够了，不用再查系统。
+            cred = child_session.load_credential()
+            result["credential_account_kind"] = (
+                child_session.account_kind_of(cred) if cred else None)
 
             # guard 是唯一能看到子会话内部的通道，status 里必须如实报它的死活。
             result["guard"] = child_session.guard_status()
@@ -140,18 +151,56 @@ def register(
             return result
 
         if act == "setup":
+            ident = child_session.account_identity()
+            user, domain, kind = ident["user"], ident["domain"], ident["kind"]
+
+            # account 用来覆盖自动判定，写法 AsyncAccount\UpnName 或 UPN。
+            raw = (account or "").strip()
+            if raw:
+                if "\\" in raw:
+                    d, u = raw.split("\\", 1)
+                    user, domain = u.strip(), d.strip()
+                    kind = child_session.account_kind_of(
+                        child_session.Credential(user=user, domain=domain, password=""))
+                else:
+                    user, domain, kind = raw, "", child_session.ACCOUNT_ENTRA
+            if not user:
+                return {
+                    "action": "setup",
+                    "saved": False,
+                    "verified": False,
+                    "message": "取不到当前账户名（USERNAME 为空），setup 中止。",
+                }
+
+            def _as_this_account(c):
+                return child_session.Credential(user=user, domain=domain, password=c.password)
+
             existing = child_session.load_credential()
             if existing:
-                ok, err = child_session.verify_credential(existing)
+                ok, err = child_session.verify_credential(_as_this_account(existing))
                 if ok:
                     return {
                         "action": "setup",
                         "already_saved": True,
-                        "credential": str(existing),
+                        "credential": str(_as_this_account(existing)),
                         "verified": True,
+                        "account": f"{domain}\\{user}" if domain else user,
+                        "account_kind": kind,
                         "message": "凭据已存在且验证通过，不用重复设置。",
                     }
-                # 存的不对了，重来
+                if err == 1909:
+                    # 锁定期再弹框，人只会接着输、接着失败，还可能延长锁定。
+                    return {
+                        "action": "setup",
+                        "saved": False,
+                        "verified": False,
+                        "error_code": err,
+                        "locked_out": True,
+                        "account": f"{domain}\\{user}" if domain else user,
+                        "message": "账户当前被锁定，任何新登录（包括子会话）都会失败。"
+                                   "等锁定窗口过去再试，期间不要继续输密码。",
+                    }
+
             cred = child_session.prompt_credential()
             if cred is None:
                 return {
@@ -159,28 +208,47 @@ def register(
                     "cancelled": True,
                     "message": "用户取消了凭据输入。",
                 }
+            typed_user = (cred.user or "").strip()
+            username_differs = bool(typed_user) and typed_user.lower() != user.lower()
+            cred = _as_this_account(cred)
+
+            # 一次弹框只校验一次。循环试多种写法会撞锁定策略，两次弹框能把账户锁死。
             ok, err = child_session.verify_credential(cred)
             if not ok:
                 hints = {
-                    1326: "用户名或密码不对。",
+                    1326: f"密码不对（按 {domain}\\{user} 校验）。",
                     1909: "账户当前被锁定，等一会儿再试。",
                     1330: "密码已过期。",
                     1327: "账户限制（可能是空密码策略）。",
                 }
+                msg = hints.get(err, f"密码验证失败，错误码 {err}。")
+                if err == 1326 and kind in (child_session.ACCOUNT_MSA,
+                                            child_session.ACCOUNT_ENTRA):
+                    msg += (" 这类账户常见的原因是密码在本机已停用：设置 → 账户 → 登录选项 → "
+                            "「仅允许 Windows Hello 登录」开着时，系统里没有可用于登录的密码。")
                 return {
                     "action": "setup",
                     "saved": False,
                     "verified": False,
                     "error_code": err,
-                    "message": hints.get(err, f"密码验证失败，错误码 {err}。"),
+                    "attempts": 1,
+                    "account": f"{domain}\\{user}" if domain else user,
+                    "account_kind": kind,
+                    "message": msg,
                 }
             child_session.save_credential(cred.user, cred.domain, cred.password)
+            msg = "密码已验证并加密保存到本机凭据管理器。"
+            if username_differs:
+                msg += f" 弹框里填的是 {typed_user!r}，实际按 {domain}\\{user} 保存。"
             return {
                 "action": "setup",
                 "saved": True,
                 "verified": True,
                 "credential": str(cred),
-                "message": "密码已验证并加密保存到本机凭据管理器。",
+                "account": f"{domain}\\{user}" if domain else user,
+                "account_kind": kind,
+                "username_ignored": typed_user if username_differs else None,
+                "message": msg,
             }
 
         if act == "inject":

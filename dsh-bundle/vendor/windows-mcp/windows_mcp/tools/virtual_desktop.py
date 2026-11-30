@@ -97,11 +97,15 @@ def _forget_manager() -> None:
 
 
 def _internal():
+    from windows_mcp.vdm import core
+
     mgr = _manager()
     if mgr._internal_manager is None:
+        tried = [a["variant"] for a in core.RESOLVED["attempts"]]
         raise RuntimeError(
-            "本机这个 Windows 版本（build "
-            f"{_build()}）没有暴露 IVirtualDesktopManagerInternal，无法管理虚拟桌面。"
+            f"本机这个 Windows 版本（build {_build()}）没有接受任何一个已知的"
+            f" IVirtualDesktopManagerInternal 接口，试过 {tried}。"
+            f" 这不是权限问题。换用 windows_desktop 那套截图/输入工具不受影响。"
         )
     return mgr._internal_manager
 
@@ -138,9 +142,11 @@ def _read_desktops() -> list[dict[str, Any]]:
         unknown = array.GetAt(position, ctypes.byref(core.IVirtualDesktop._iid_))
         desktop = unknown.QueryInterface(core.IVirtualDesktop)
         desktop_id = _desktop_id(desktop)
-        # The name lives in the registry, not in COM; unnamed desktops have no
-        # value at all and are addressed by position instead.
-        name = mgr._get_name_from_registry(desktop_id)
+        # 名字只存在于注册表，没起过名的桌面在那里什么都没有。任务视图里
+        # 这种桌面按位置显示成 Desktop 1、Desktop 2，这里对齐成同样的叫法，
+        # 免得列表里一片 null。
+        name = (mgr._get_name_from_registry(desktop_id)
+                or f"Desktop {position + 1}")
         desktops.append(
             {
                 # 编号从 1 开始，和 target 参数的约定一致。
@@ -157,11 +163,10 @@ def _read_desktops() -> list[dict[str, Any]]:
 
 
 def _resolve(target: str | int) -> dict[str, Any]:
-    """Resolve a target to one desktop record.
+    """把 target 解成一个桌面记录。
 
-    Accepts the GUID, the exact registry name, a 1-based position, or
-    ``current``. Ambiguous names raise instead of picking one: silently moving
-    a window to the wrong group is worse than making the caller be specific.
+    认四种写法：desktop_id、注册表里的名字、从 1 开始的序号、字面量 current。
+    重名报错而不是挑一个：把窗口挪到错的那组，比让调用方写清楚更糟。
     """
     desktops = _read_desktops()
     if not desktops:
@@ -208,12 +213,10 @@ def _find_desktop_object(desktop_id: str):
 
 
 def _supports_naming() -> bool:
-    """Whether this build's internal manager exposes SetName.
+    """当前绑上的管理器接口有没有 SetName。
 
-    Naming arrived with the Windows 11 shell (build 22000+); Windows 10's
-    IVirtualDesktopManagerInternal vtable ends before it. The check is on the
-    bound interface rather than the build number because the build-number
-    branches in ``vdm.core`` are keyed to IIDs, not to method presence.
+    判据是接口上有没有这个方法，不是 build 号：vdm.core 里按 IID 分档，
+    同一个 build 也可能绑到不同的一档。
     """
     try:
         return hasattr(_internal(), "SetName")
@@ -314,20 +317,13 @@ def _resolve_window(handle: int | str | None, title: str | None) -> int:
 
 
 def _move_window(hwnd: int, desktop_id: str) -> None:
-    """Move one window, translating the API's most misleading failure.
+    """搬一个窗口，并把最容易误读的那个失败翻译成人话。
 
-    ``IVirtualDesktopManager::MoveWindowToDesktop`` returns E_ACCESSDENIED for a
-    window this process does not own on Windows 10 19045 (verified on this
-    machine: our own window moves fine, notepad and the DSH window both fail
-    with 0x80070005). It is not an access-control problem — the token is the
-    same, elevation is irrelevant, and the documented alternatives do not apply
-    here either: ``IApplicationViewCollection`` is not served by ImmersiveShell
-    on this build (QueryService → E_NOTIMPL for both the CLSID and IID service
-    keys), and the shell's Shift+Win+Arrow accelerator ignores synthesized
-    input. Attempting the move first and translating the failure keeps Windows
-    11 working, where the same call is accepted, while naming the Windows 10
-    limitation instead of surfacing a bare Win32 code that reads like a
-    permissions bug.
+    MoveWindowToDesktop 在 19045 上只允许搬本进程自己的窗口：自己的窗口成功，
+    notepad 和 DSH 主窗口都返回 0x80070005。这不是权限问题，token 相同、提不提权
+    都一样；也没有替代路线，IApplicationViewCollection 在 ImmersiveShell 上
+    QueryService 返回 E_NOTIMPL，Shift+Win+方向键不认合成输入。先照常调用再翻译
+    失败，Win11 上同一个调用是被接受的。
     """
     import win32process
 
@@ -357,18 +353,16 @@ def _move_window(hwnd: int, desktop_id: str) -> None:
 def _do_list() -> dict[str, Any]:
     desktops = _read_desktops()
     naming = _supports_naming()
+    note = "index 从 1 开始，用于指定位次；desktop_id 在整个过程中稳定，重排也不会变。"
+    if not naming:
+        note += ("本机这个 Windows 版本没有起名接口，name 只是按位置生成的"
+                 " Desktop N；要稳定引用请用 desktop_id。")
     return {
         "build": _build(),
         "count": len(desktops),
         "desktops": desktops,
         "naming": naming,
-        "note": (
-            "index 从 1 开始，用于指定位次；desktop_id 在整个过程中稳定，重排也不会变。"
-            if naming
-            else "index 从 1 开始，用于指定位次；desktop_id 稳定，重排也不会变。"
-            "本机这个 Windows 版本不支持给桌面命名，name 永远是 null，"
-            "请用 desktop_id 或 index 指定桌面。"
-        ),
+        "note": note,
     }
 
 
@@ -382,9 +376,7 @@ def _do_current() -> dict[str, Any]:
 def _do_create(name: str | None) -> dict[str, Any]:
     from windows_mcp.vdm import core
 
-    # Check the capability before touching anything. Creating an unnamed desktop
-    # and then admitting the name was dropped would leave the caller with a
-    # desktop it did not ask for.
+    # 动任何东西之前先判能力。建完再说名字没写上，用户手里就多一个没要的桌面。
     if name:
         _require_naming()
 
@@ -413,9 +405,8 @@ def _do_create(name: str | None) -> dict[str, Any]:
         "created": created,
         "desktops": after,
         "appeared": len(after) - len(before),
-        # Reported from the re-read, not assumed: Windows 11 activates a new
-        # desktop, Windows 10 leaves you where you were. A caller that needs to
-        # be on the new one should call switch and not trust this flag.
+        # 来自重新读取而不是假设：Win11 会把新桌面设成当前，Win10 不会。
+        # 要过去就自己调 switch，别信这个字段。
         "switched": created["current"],
         "note": (
             "新桌面已经变成当前桌面。"
@@ -424,7 +415,7 @@ def _do_create(name: str | None) -> dict[str, Any]:
         ),
     }
     if name and (created["name"] or "") != name:
-        # SetName was accepted but did not stick; say so instead of implying success.
+        # SetName 收下了但没生效，如实说，别报成功。
         result["name_applied"] = False
         result["warning"] = (
             f"系统接受了 SetName，但桌面读回来是「{created['name']}」；"
@@ -625,8 +616,9 @@ def register(mcp, *, get_desktop, get_analytics):
             "都不给就移动前台窗口。它只能移动本服务进程自己的窗口："
             "Windows 10 对其它进程的窗口一律返回拒绝访问，而本版本没有可用的替代路线，"
             "所以调用会失败并说明原因，且不做任何改动。"
-            "target 可以是 desktop_id、精确的桌面名称、从 1 开始的序号，或者字面量 current。"
-            "桌面命名需要 Windows 11；在 Windows 10 上所有 name 都是 null，请用 desktop_id 或序号指定。"
+            "target 可以是 desktop_id、桌面名称、从 1 开始的序号，或者字面量 current。"
+            "给桌面起名要 Windows 11；Windows 10 上 name 是按位置生成的 Desktop N，"
+            "要稳定引用就用 desktop_id。"
             "在 Windows 10 上新建桌面不会自动切过去（Windows 11 会），返回结果里会如实说明实际发生了什么。"
             "这个工具只做窗口分组，不隔离输入、焦点和鼠标：切走的桌面仍在运行，"
             "坐在键盘前的人用的还是同一个指针。每次改动都会重新读取系统状态，确认之后才报告成功。"
