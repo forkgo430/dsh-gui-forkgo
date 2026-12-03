@@ -386,6 +386,23 @@ Console API 都是 Windows 专有，换平台没有可迁移的路径。
 技能层约定破坏性动作（删文件、改注册表、杀进程、关文档）动手前先说一句，
 不默默执行。控制层还有蓝光罩、一键交还、5 秒空闲释放。
 
+## 来源与许可
+
+本仓库是独立仓库：GitHub API 的 `fork` 字段为 `false`，没有 `parent` 和 `source`，
+2026-11-20 建库。仓库名里的 `fork` 来自作者用户名 `forkgo430`，指的是这个账号，
+不表示仓库是从谁 fork 来的。
+
+代码基础是开源的 [windows-mcp](https://pypi.org/project/windows-mcp/) 0.8.9
+（作者 Jeomon George，MIT 许可）。本项目在它的源码树上做了这些事：把 15 个工具合并成
+8 个并按 mode 分流、把上游已经写好但没暴露成工具的虚拟桌面 COM 封装接出来、
+新增独立子会话与凭据流程、加控制层（所有权、蓝光罩、空闲释放、操作台账）、
+加帧去重与暖 worker、把界面提示改成中文、加自检与 CI 门禁。
+
+按 [MIT 条款](https://opensource.org/license/mit)，保留原始版权声明和许可声明即可自由
+使用、修改、商用和再授权。这个义务已经尽到：`dsh-bundle/LICENSE` 是本项目自己的 MIT
+声明，`dsh-bundle/vendor/windows-mcp/LICENSE-upstream.md` 保留上游的
+MIT 声明（Copyright (c) 2025 JEOMON GEORGE），两个文件都在发布包内。
+
 ## 隐私
 
 - 屏幕内容不出本机：没有遥测、没有崩溃上报、没有使用统计
