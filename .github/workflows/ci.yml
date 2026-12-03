@@ -46,12 +46,15 @@ jobs:
           if (changelog.includes('## ' + bundle.version)) ok('CHANGELOG 有 ' + bundle.version + ' 的条目');
           else fail('CHANGELOG 缺 ' + bundle.version + ' 的条目');
 
-          // bundle 里不许出现还没写的文件引用
+          // bundle 里不许出现还没写的文件引用。
+          // ! 开头的是 npm 的排除通配符（!vendor/**/__pycache__ 这种），不是路径；
+          // 拿 existsSync 去查它们会全部报成「文件缺失」，这是门禁自己的假阳性。
           for (const f of bundle.files ?? []) {
+            if (f.startsWith('!')) continue;
             const p = 'dsh-bundle/' + f;
             if (!fs.existsSync(p)) fail('package.json files 里列了不存在的: ' + f);
           }
-          ok('package.json 的 files 全部存在');
+          ok('package.json 的 files 正向条目全部存在');
           process.exit(bad ? 1 : 0);
           "
 

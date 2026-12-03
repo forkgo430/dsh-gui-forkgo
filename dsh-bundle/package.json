@@ -20,6 +20,9 @@
   "engines": {
     "dsh": ">=0.2.0 <0.3.0"
   },
+  "os": [
+    "win32"
+  ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

@@ -92,31 +92,38 @@
           enabled: true
           maxAttempts: 5
 
-# ② 把本包 skills/ 加进技能扫描根 —— 和多面手同一个做法。
+# ② 把本包 skills/ 挂进技能扫描根。
 #
-# 为什么不是手写绝对路径：发布时不可能知道用户装在哪。用 !!js 在 loader 求值时
-# 从 baseUrl 反解出本包自己的位置，装到哪都对。
+# 用 insert 起一个独立行 ID（gui-skill-filesystem），不覆盖宿主的 skill-filesystem 行。
 #
-# 为什么按 id 整行覆盖：这两行在 web 模板里默认 disabled: true，覆盖时不写 disabled
-# 就等于重新启用。官方语义是「后层按 id 整行覆盖、config 整体替换不是深合并」，
-# 所以 name 和 config 都要写全，否则会把手势（includeDefaultRoots 等）打回默认。
+# 为什么不能按 id 覆盖宿主行：cordis 的分层语义是「后层按 id 整行覆盖，config 整体
+# 替换而不是深合并」。覆盖会把别人写的 customSkillDirs 顶掉 —— 用户在 profile 里
+# 自己加的扫描根、以及多面手 / dsh-tui 这类同样声明 skill-filesystem 的插件，
+# 谁后加载谁全赢，另一个包的技能根就静默消失。独立 ID 是新增一个实例，
+# 只多扫我们这一个目录，别人的一个字都不动。
 #
-# customSkillDirs 是「追加」到默认根之外，不会顶掉 profile 里已有的
-# $DSH_HOME/skills —— 两者并存，sherlock 那些不受影响。
-- id: skill-filesystem
-  name: '@deepseek-ai/dsh-skill-filesystem'
-  config:
-    includeDefaultRoots: false
-    customSkillDirs:
-      - !!js dshHomePath('skills')
-      - !!js >-
-          process.getBuiltinModule('node:path').join(
-            process.getBuiltinModule('node:path').dirname(
-              process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-gui-forkgo/package.json')
-            ),
-            'skills'
-          )
+# 路径仍然用 !!js 从 baseUrl 反解本包位置，发布时装在哪都对。
+#
+# includeDefaultRoots 关掉：默认根归宿主那个实例管，我们重复扫会把同一份技能登记两遍。
+# 这个实例只负责 skills/gui-desktop 一个目录。
+- insert:
+    - id: gui-skill-filesystem
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        includeDefaultRoots: false
+        customSkillDirs:
+          - !!js >-
+              process.getBuiltinModule('node:path').join(
+                process.getBuiltinModule('node:path').dirname(
+                  process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-gui-forkgo/package.json')
+                ),
+                'skills'
+              )
 
+# tool-skill 只用来把技能系统启用（web 模板里默认 disabled），不写 config。
+# 它没有配置项会被顶掉，覆盖这一行的效果就是把默认配置重新打开一次；
+# 和多面手写的是同一行、同样的内容，两边都装也不产生差别。
+# 留在这里而不是改独立 ID：tool-skill 是单例消费方，起两个实例会重复登记同一批工具。
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
 

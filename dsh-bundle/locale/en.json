@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "GUI (desktop and window control)",
-    "description": "Drives the whole Windows desktop through the Windows-MCP server: screenshots, clicks, typing, shortcuts, drag, window switching, and virtual desktop management.",
+    "description": "Windows only, requires uv/uvx. Lets the AI drive the desktop: screenshots, clicks, typing, windows and processes, files and registry, shell commands, virtual desktops, isolated sessions. It runs PowerShell, writes registry Run keys, kills processes, and takes over the mouse and keyboard.",
     "detail": "docs/DETAIL.md"
   }
 }

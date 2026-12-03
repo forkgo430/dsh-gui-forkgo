@@ -78,6 +78,53 @@ if (pkg.exports && !pkg.exports['./package.json']) {
   ok('无 exports 字段（整包可访问，反解自身没问题）');
 }
 
+// 平台护栏。工具依赖 pywin32 / Win32 API，非 Windows 装上也是必坏，
+// 所以 os 必须声明 win32 —— npm 会在装的时候就拦住。
+if (Array.isArray(pkg.os) && pkg.os.includes('win32')) ok(`os 限定：${pkg.os.join(', ')}`);
+else bad(`package.json 没声明 "os": ["win32"]（当前：${JSON.stringify(pkg.os)}）`);
+
+// files 里的每一条正向条目必须存在；! 开头的是排除通配符，不是路径，
+// 拿 existsSync 去查它们必然全是假的「文件缺失」。
+for (const entry of pkg.files ?? []) {
+  if (entry.startsWith('!')) continue;
+  if (!existsSync(join(HERE, entry))) bad(`files 列了不存在的条目：${entry}`);
+}
+ok('files 的正向条目都在（排除通配符不参与存在性检查）');
+
+if ((pkg.files ?? []).includes('LICENSE') && existsSync(join(HERE, 'LICENSE'))) {
+  ok('LICENSE 在 files 里且文件存在');
+} else {
+  bad('LICENSE 没进 files 或文件不在（上游 MIT 要求随附，商店硬检查也要）');
+}
+
+// 备份文件混进包里是审核点名过的事，扫一遍目录名带 .bak 的残留。
+const strays = [];
+const walk = (dir, depth) => {
+  if (depth > 6) return;
+  for (const d of readdirSync(dir, { withFileTypes: true })) {
+    if (d.name === 'node_modules' || d.name === '__pycache__') continue;
+    const full = join(dir, d.name);
+    if (d.isDirectory()) walk(full, depth + 1);
+    else if (/\.bak(\.|[-0-9]|$)/i.test(d.name)) strays.push(full.slice(HERE.length + 1));
+  }
+};
+walk(HERE, 0);
+if (strays.length) bad(`包里夹带备份文件：${strays.join(', ')}`);
+else ok('没有 .bak 残留');
+
+// 商店文案要把平台、依赖、权限说清楚，这是审核的硬要求。
+const zhLocale = join(HERE, 'locale', 'zh.json');
+if (existsSync(zhLocale)) {
+  const meta = JSON.parse(readFileSync(zhLocale, 'utf8')).meta ?? {};
+  const desc = meta.description ?? '';
+  const need = [['仅 Windows', '平台'], ['uv', '依赖'], ['PowerShell', '命令权限'], ['注册表', '注册表权限'], ['进程', '进程权限']];
+  const miss = need.filter(([kw]) => !desc.includes(kw)).map(([, label]) => label);
+  if (miss.length) bad(`商店描述缺项：${miss.join('、')}`);
+  else ok('商店描述写清了平台、依赖与高权限行为');
+} else {
+  note('没有 locale/zh.json，商店描述检查跳过');
+}
+
 const patchPath = join(HERE, 'cordis.patch.yml');
 if (!existsSync(patchPath)) {
   bad('cordis.patch.yml 不存在');
@@ -88,11 +135,23 @@ if (!existsSync(patchPath)) {
   for (const [needle, label] of [
     ["name: '@deepseek-ai/dsh-mcp-client'", '挂了官方 MCP 客户端'],
     ['serverName: gui', 'serverName = gui（工具前缀 mcp__gui__*）'],
-    ['- id: skill-filesystem', '启用了 skill-filesystem'],
+    ['- id: gui-skill-filesystem', '技能扫描根用独立行 ID'],
     ['- id: tool-skill', '启用了 tool-skill'],
   ]) {
     if (patch.includes(needle)) ok(label);
     else bad(`patch 里缺：${label}`);
+  }
+
+  // 不许整行覆盖宿主的 skill-filesystem。
+  //
+  // 分层语义是「后层按 id 整行覆盖、config 整体替换不是深合并」，覆盖这一行会把
+  // 用户自己配的 customSkillDirs 顶掉，也会和多面手 / dsh-tui 这类同样声明
+  // skill-filesystem 的插件互相盖 —— 后加载的赢，另一个包的技能根静默消失。
+  // 独立行 ID 是新增实例，不动别人的配置。
+  if (/^- id: skill-filesystem\s*$/m.test(patch)) {
+    bad('patch 整行覆盖了宿主的 skill-filesystem，会冲掉用户的 customSkillDirs 和其它插件的技能根');
+  } else {
+    ok('没有覆盖宿主 skill-filesystem 行');
   }
 
   // 发布后相对路径必然是错的

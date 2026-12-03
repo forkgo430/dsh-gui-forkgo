@@ -2,6 +2,89 @@
 
 本项目的版本沿革。包名轨迹：`@local/windows-mcp` → `@local/gui` → `dsh-gui-forkgo`。
 
+## 未发布
+
+商店审核（PR #266，reviewer zhu1090093659 对 1.3.1 提的三条阻塞项）和 CI 连续失败的修复。
+
+### 一、`cordis.patch.yml` 不再整行覆盖宿主的 skill-filesystem
+
+审核说的问题是真的，本机就有撞车的另一方。装在这里的
+`C:\Users\金东权\.dsh\profiles\desktop\node_modules\dsh-multitool\cordis.patch.yml`
+用的是同一个行 ID `skill-filesystem`，配置里带着自己的 `customSkillDirs`；
+它自己的注释就写着官方语义：**后层按 id 整行覆盖，config 是整体替换而不是深合并**。
+两个包都装时后加载的赢，输的那个包技能根消失，用户在 profile 里配的 `customSkillDirs`
+也会被顶掉。
+
+改法是用审核给的第一个方案：`- insert:` 起独立实例 `gui-skill-filesystem`，
+`includeDefaultRoots: false`，`customSkillDirs` 只放本包的 `skills/` 目录。
+原来那行还带了 `dshHomePath('skills')`，独立实例不该重复登记宿主的技能根，去掉。
+
+`tool-skill` 那行保留成无 config 的覆盖声明，原因写在文件注释里：它是单例消费方，
+开出两个实例会把同一批工具重复登记。两边都装时它注入的 skill 内容与多面手一致，
+覆盖不改变行为。
+
+审核给的第二个方案 `ctx.skills.registerProvider` 本机有真实用例可查
+（`dsh-guizang-design/lib/index.js:123` 在 `apply(ctx)` 里 `ctx.effect(() => ctx.skills.registerProvider(...))`，
+provider 形态是 `{ name, async list(), async get(candidate) }`，candidate 带
+`resourceBase: { kind: 'directory', path }`），但咱们的 bundle 没有 JS 入口
+（`main` 是空字符串，包里只有 selftest.js 和配置资产），走这条路要新增入口文件，
+且 `ctx.skills` 在目标 dsh 版本上是否存在无法本地确认。
+
+**必须说清楚的**：这条改动在真实 dsh 宿主上的效果本地验证不了。WorkBuddy 的
+`app.asar`（164.9MB）里搜 `customSkillDirs` 和 `includeDefaultRoots` 都是 0 命中，
+`registerProvider` 的 11 次命中属于另一套 ConversationHook 注册表；这台机器上没有
+dsh 核心可执行物，也没找到它的 asar。所以「独立行 ID 实例登记的技能根会不会被
+tool-skill 消费」是按审核口径做的假设，装到真机需要复验一次
+（开插件、看 `mcp__gui__*` 八个工具在不在、看 gui-desktop 技能能不能被扫到）。
+
+### 二、打包项：一条已修，两条在 1.3.5 里已经不成立
+
+审核说「根 LICENSE 没进 files」和「vendor 夹带两个 `.bak-20261121` 备份」都是
+针对 1.3.1 包说的，现在的情况核过：
+
+- `dsh-bundle/LICENSE` 存在，且已在 `files` 里。`npm pack --dry-run` 显示 LICENSE 1.1kB
+  入包，共 107 个文件、383.1kB。
+- `git ls-files` 和磁盘全盘扫都搜不到任何 `.bak*`，那两个备份文件已经不在仓库里。
+
+selftest 加了两道防回归：LICENSE 必须同时在 `files` 和磁盘上；全包扫 `.bak` 残留，
+命中即 fail。
+
+### 三、平台护栏与商店声明
+
+`package.json` 补了 `"os": ["win32"]`。非 Windows 装不上会在 npm 层被拦，
+不会装完才发现八个工具一个都不出现。
+
+`failOnStartupError: true` 保留。它在缺 uvx 时让插件行直接显示失败，而不是静默降级成
+「零工具」的插件（后者用户只会觉得 AI 变笨了，查不到原因）。代价换成文字说明：
+locale 的商店描述里写明依赖 uv/uvx；`docs/DETAIL.md` 新增「运行要求」和「权限范围」
+两节；README 新增「运行要求与权限」一节，列出任意 PowerShell、注册表写入（含
+`HKCU\...\Run` 自启项）、结束进程、剪贴板读写、屏幕进上下文、接管鼠标键盘、
+用账户密码建子会话这七项。商店描述长度按本机其它插件的惯例控制在 90 字级
+（guizang 69、our-free-model 91、context 61，咱们改后 zh 93、en 288 字符）。
+
+### 四、CI 连续失败是门禁自己的假阳性
+
+从 f717097 起 structure job 每次红，失败点只有一个：「版本三处一致」步骤把
+`package.json` 的 `files` 数组逐条 `fs.existsSync`，但 npm 的 `files` 支持 `!` 开头的
+排除通配符，`!vendor/**/__pycache__` 这类条目不是路径，拿去查存在性必然全是「文件缺失」。
+本地原样复现是 3 条（通知里写 2 条），同一步还无条件打印「✓ files 全部存在」。
+
+修法是循环里跳过 `!` 开头的条目，成功消息改成只在没有 fail 时打印。
+connect（windows，跑 selftest 连 MCP）和 docs 两个 job 一直是绿的。
+
+顺带把 selftest 的补丁检查同步了：原来断言 `'- id: skill-filesystem'` 存在，
+改成断言 `'- id: gui-skill-filesystem'`，并新增一条硬检查——patch 里出现
+`^- id: skill-filesystem$` 直接 fail，防止以后又写回整行覆盖。
+
+### 五、还有一件事没结论
+
+仓库本身不是 fork：GitHub API 的 `fork` 字段是 `false`，没有 parent/source，
+2026-11-20 建的独立仓库。但代码核心来自开源的
+[windows-mcp 0.8.9](https://pypi.org/project/windows-mcp/)（作者 Jeomon George，MIT，
+PyPI 页面显示 12077 stars），vendor 里保留 `LICENSE-upstream.md`，MIT 要求保留版权与
+许可声明，允许修改、商用和再授权。会让人误会的是用户名 `forkgo430` 带进包名里的
+`fork` 字样。改名、文档写明来源、还是重写核心，这条等你定。
+
 ## 1.3.5
 
 修 `IsolatedSession(setup)` 这条从来没跑通过的路。来源是真实用户反馈：Win10 19045、

@@ -6,7 +6,7 @@
 
 ## 提供什么
 
-服务器名固定为 `gui`，工具名形如 `mcp__gui__<tool>`，共 **8 个**（版本 **1.3.1**）：
+服务器名固定为 `gui`，工具名形如 `mcp__gui__<tool>`，共 **8 个**：
 
 | 工具 | 干什么 | mode / action |
 |---|---|---|
@@ -76,6 +76,37 @@ startupTimeoutMs: 300000
 `uvx` 每次启动自己维护一个隔离环境，首次运行要拉 Python 3.14 和依赖（pywin32、comtypes、dxcam 等），之后走缓存。`startupTimeoutMs` 给到 5 分钟就是为这一次冷启动留的余量；缓存热了之后启动在两三秒内。
 
 `PYTHONPATH` 那行是可选的本地分支挂载点，原理和代价写在 `../README.md`。
+
+## 运行要求
+
+- 只在 Windows 10 / 11 上运行。包声明了 `os: ["win32"]`，非 Windows 装不上，
+  不会出现装完发现不能用。
+- 依赖 `uv` / `uvx`。它是 PyPI 包管理器，windows-mcp 本体、Python 3.14 和 pywin32、
+  comtypes、dxcam 这些依赖都由它拉。没装 uv 的话首次启动会失败，
+  装法见 README 的故障排除（`winget install astral-sh.uv`，或 `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`）。
+- 首次运行要多花一到三分钟下载依赖，之后走缓存，启动两三秒。
+
+`failOnStartupError: true` 是有意选的。它的意思是：连不上就直接报错，不静默降级成
+「零工具」的插件。少了 uv 的时候你会看到一条明确的失败，而不是装好后 AI 说它没有
+桌面工具、但说不出为什么。代价是缺依赖时这一行会显示红色错误，需要装 uv 才能消掉。
+
+## 权限范围
+
+这个插件会把整台机器的控制能力交给模型，具体包括：
+
+| 能力 | 来自 | 风险 |
+|---|---|---|
+| 任意 PowerShell 命令 | `System(mode="shell")` | 不受文件沙箱限制，等同于用户本人的 shell |
+| 读写删文件 | `System` 文件模式 | 用户账户可及的范围都能动 |
+| 写注册表（含 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`） | `System` 注册表模式 | 可创建开机自启项 |
+| 结束进程 | `Programs(mode="kill")` | 可能杀掉用户正在用的程序 |
+| 读写系统剪贴板 | `Input` 的 `clipboard_get` / `clipboard_set` | 覆盖用户真实剪贴板内容 |
+| 截屏 | `Screen` | 屏幕图像会作为图片进入对话上下文 |
+| 接管真实鼠标键盘 | `Input` 等标为 `direct` 的动作 | 期间用户手动操作会互相干扰，有蓝光罩和一键交还 |
+| 用账户密码建立独立子会话 | `IsolatedSession(setup/start)` | 密码走系统凭据框输入、DPAPI 加密保存，不落明文配置 |
+
+破坏性动作（删文件、改注册表、杀进程、关文档）由技能约定：动手前必须先说一句，
+不默默执行。
 
 ## 虚拟桌面（`VirtualDesktop`）
 

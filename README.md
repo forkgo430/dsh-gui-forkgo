@@ -357,6 +357,35 @@ Get-ChildItem dsh-bundle\vendor\windows-mcp -Recurse -Directory -Filter __pycach
 代价是那个目录必须放完整源码树，不能只放改动的文件。`PYTHONPATH` 一旦命中，
 同名子模块全部从那里取，缺文件就是 ImportError。
 
+## 运行要求与权限
+
+装之前需要知道的事，商店描述里也写了这几条。
+
+**平台**：只有 Windows 10 / 11。`package.json` 声明了 `"os": ["win32"]`，
+在 macOS 或 Linux 上 `npm install` 会直接被拦下。UI Automation、虚拟桌面、
+Console API 都是 Windows 专有，换平台没有可迁移的路径。
+
+**依赖**：`uv` / `uvx`。windows-mcp 本体、Python 3.14 和 pywin32、comtypes、dxcam
+全部由它拉取。没装的话首次启动报错，装法是 `winget install --id=astral-sh.uv -e`。
+
+**启动失败策略**：`failOnStartupError: true`。缺 uv 时插件行显示一条明确的失败，
+而不是静默变成「零工具」。
+
+**它拥有的权限**（工具能力决定的，不是可选项）：
+
+| 行为 | 来自 |
+|---|---|
+| 执行任意 PowerShell 命令，不受 DSH 文件沙箱限制 | `System(mode="shell")` |
+| 读写注册表，包括 `HKCU\...\CurrentVersion\Run` 自启项 | `System` 注册表模式 |
+| 结束进程 | `Programs(mode="kill")` |
+| 读写系统剪贴板 | `Input` 的 `clipboard_get` / `clipboard_set` |
+| 屏幕画面进入对话上下文 | `Screen` |
+| 接管真实鼠标键盘 | `Input` 等 `direct` 动作 |
+| 用你的账户密码建立独立子会话 | `IsolatedSession(setup/start)` |
+
+技能层约定破坏性动作（删文件、改注册表、杀进程、关文档）动手前先说一句，
+不默默执行。控制层还有蓝光罩、一键交还、5 秒空闲释放。
+
 ## 隐私
 
 - 屏幕内容不出本机：没有遥测、没有崩溃上报、没有使用统计
