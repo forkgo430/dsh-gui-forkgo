@@ -146,11 +146,11 @@ AI 在另一个 Windows 会话里操作，用户的鼠标键盘完全不受影�
 执行它 —— HKCU 是各会话共享的同一份注册表。`start` 默认自动挂载，`stop` 自动撤下。
 `status` 的 `guard.running` 由心跳判定（超 8 秒没刷新算停），`guard.closed_total` 是关了几个。
 
-### 这个版本没做成的
+### 已试过的路线与结论
 
-诚实地记在这里，免得下次又去试：
+记在这里，免得下次又去试：
 
-| 想做的 | 结果 |
+| 想法 | 实测结论 |
 |---|---|
 | `ConnectToShadowSession` 接 shadow 会话 | 序列完整实现了（`WTSEnableChildSessions` → `Disconnect` 预热 → `AllowPromptingForCredentials(false)` → `put ConnectToShadowSession` → 回读确认），但本机 `mstscax.dll`（10.0.19041.4522）里 ASCII/UTF-16 双格式搜索 `ConnectToShadowSession` 各 0 次命中，只有 `ConnectToChildSession`。拿不到，**自动回落 child** |
 | `IMsRdpInputSink` | 没做。vtable 顺序无公开头文件可确认，本机 mstscax 版本已证明落后 |
