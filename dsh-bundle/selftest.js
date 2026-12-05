@@ -517,23 +517,25 @@ async function checkConnect() {
         }
       }
 
-      // 弹窗文案要是口语，不能是「即将接管」那种说明书语气。
+      // 弹窗文案要统一成系统确认框的写法：说清谁在控制、几秒后开始、是或否。
       // 只看界面上真会显示的字（text= 与按钮文字），注释里引用旧文案不算。
       const consent = join(pythonPath, 'windows_mcp', 'desktop', 'control_consent.py');
       if (existsSync(consent)) {
         const text = readFileSync(consent, 'utf8');
-        const shown = [
-          ...[...text.matchAll(/text=f?"([^"]*)"/g)].map((m) => m[1]),
-          ...[...text.matchAll(/,\s*"([^"]{2,8})",\s*face/g)].map((m) => m[1]),
-        ].join('|');
-        const need = ['我用一下这台电脑', '秒后我开始', '行，你用', '先等等'];
+        const shown = [...text.matchAll(/text=f?"([^"]*)"/g)].map((m) => m[1]).join('|');
+        const buttons = [...text.matchAll(/_Button\([^)]*?"([^"]{1,8})",\s*face/g)]
+          .map((m) => m[1]);
+        const need = ['agent 即将控制桌面', '秒后控制'];
         const miss = need.filter((word) => !shown.includes(word));
-        if (shown.includes('AI 即将接管')) {
-          bad('接管框文案还是说明书语气');
+        const missingButtons = ['是', '否'].filter((word) => !buttons.includes(word));
+        if (shown.includes('即将接管这台电脑') || shown.includes('行，你用')) {
+          bad('接管框文案是口语版，与系统确认框风格不一致');
         } else if (miss.length) {
-          bad(`接管框文案缺口语化措辞：${miss.join('、')}`);
+          bad(`接管框文案缺必备措辞：${miss.join('、')}`);
+        } else if (missingButtons.length) {
+          bad(`接管框按钮不是「是 / 否」：${missingButtons.join('、')}`);
         } else {
-          ok('接管框文案是口语');
+          ok('接管框文案是系统确认框写法');
         }
       }
     }

@@ -30,7 +30,7 @@ _BREATH_MIN_ALPHA = 140
 # 字号也一并压小了：上游 `range(24, 7, -1)` 在 1920 宽的屏上会取到 24 → 标题 32px，
 # 面板高 160px 上下，压着一整条顶边，看着像弹窗。现在上限 16 → 标题 24px，
 # 面板降到 120px 上下，仍然隔着一个房间看得见，但不再抢视线。
-_NOTICE_TITLE = "我在操作电脑，你随时能收回"
+_NOTICE_TITLE = "agent 正在控制桌面"
 _NOTICE_SHORTCUT = "Ctrl + Alt + Shift + Backspace"
 _NOTICE_MOUSE_HINT = "大幅移动鼠标"
 _NOTICE_HINT = f"或按 {_NOTICE_SHORTCUT} 接管"

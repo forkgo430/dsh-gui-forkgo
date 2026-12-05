@@ -20,13 +20,13 @@
 
 | 位置 | 文件 | 原文案 | 现在 |
 |---|---|---|---|
-| 顶部面板标题 | `desktop/control_overlay_art.py` | `AI is controlling this computer` | **我在操作电脑，你随时能收回** |
+| 顶部面板标题 | `desktop/control_overlay_art.py` | `AI is controlling this computer` | **agent 正在控制桌面** |
 | 接管方式一 | 同上 | `Move the mouse a significant distance` | **大幅移动鼠标** |
 | 接管方式二 | 同上 | `or press <快捷键> to take over` | **或按 <快捷键> 接管** |
-| 接管确认框 | `desktop/control_consent.py` | `AI is about to take control of this computer` | **我用一下这台电脑** |
-| 确认框说明 | 同上 | `If you keep using the computer without answering, you stay in control.` | **你要是正用着，我就不动。／点一次「行，你用」，之后就不打扰你了。** |
-| 确认框倒计时 | 同上 | `Starting in N s` | **N 秒后我开始** |
-| 确认框按钮 | 同上 | `Allow now` / `Deny` | **行，你用** / **先等等** |
+| 接管确认框 | `desktop/control_consent.py` | `AI is about to take control of this computer` | **agent 即将控制桌面** |
+| 确认框说明 | 同上 | `If you keep using the computer without answering, you stay in control.` | **agent 将在本机执行鼠标与键盘操作。／同一会话内确认一次即生效，桌面有操作时自动收回。** |
+| 确认框倒计时 | 同上 | `Starting in N s` | **N 秒后控制** |
+| 确认框按钮 | 同上 | `Allow now` / `Deny` | **是** / **否** |
 
 文案之外还有一条语义改动：确认框**只问一次**。上游每个控制周期都要重新问，
 高频操作时人得反复点、反复等倒计时。现在放行之后进入免打扰，用户重新动桌面才恢复。

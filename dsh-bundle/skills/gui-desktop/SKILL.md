@@ -138,7 +138,7 @@ Origin 一样大，表现出来是"点偏了"而不是报错。UI 树给的坐�
 - 开场先 `ControlStatus` 看当前状态（`state` / `policy` / `consent_trusted` /
   `effective_idle_seconds` / `glow_release_pending`）
 - 干完活主动 `ControlStatus(release=true)` 交还，不要让用户等你
-- 接管只问一次。第一次会弹「我用一下这台电脑」，用户点「行，你用」或放着不管走完倒计时，
+- 接管只问一次。第一次会弹「agent 即将控制桌面」，用户点「是」或放着不管走完倒计时，
   之后 `consent_trusted` 就是真，后续调用不再弹框、不再等倒计时，直接干。
   用户自己重新动鼠标键盘才会清掉，那时下一次调用会再问一次。
   高频连续点击的场景不要再自作聪明地"每步之间停一下等用户确认"，那正是这一版要去掉的等待

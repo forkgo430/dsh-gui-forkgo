@@ -230,8 +230,8 @@ def _show(seconds: int) -> str:
     ))
 
     canvas.create_text(
-        _WIDTH / 2, 58, text="我用一下这台电脑",
-        font=_font(face, 22, "bold"), fill=_hex(_TITLE_FG),
+        _WIDTH / 2, 58, text="agent 即将控制桌面",
+        font=_font(face, 20, "bold"), fill=_hex(_TITLE_FG),
     )
 
     countdown = canvas.create_text(
@@ -239,33 +239,32 @@ def _show(seconds: int) -> str:
         font=_font(face, 17), fill=_hex(_BODY_FG),
     )
 
-    # 正文改成聊天口气：说清「你在用我就不动手」和「只问这一次」两件事。
-    # 原文案「AI 即将接管这台电脑」是说明书语气，念起来像系统警告；
-    # 而这句话的真正用途只是借一下桌面，说得客气、具体就够了。
+    # 正文是产品说明，不是对话：说清「做什么」「确认一次管多久」两件事，
+    # 不寒暄、不问句、不用第二人称招呼。
     canvas.create_text(
-        _WIDTH / 2, 136, text="你要是正用着，我就不动。",
+        _WIDTH / 2, 136, text="agent 将在本机执行鼠标与键盘操作。",
         font=_font(face, 13), fill=_hex(_MUTED_FG),
     )
     canvas.create_text(
-        _WIDTH / 2, 158, text="点一次「行，你用」，之后就不打扰你了。",
+        _WIDTH / 2, 158, text="同一会话内确认一次即生效，桌面有操作时自动收回。",
         font=_font(face, 13), fill=_hex(_MUTED_FG),
     )
 
-    # 按钮：允许在右（主操作），拒绝在左。和 Windows 对话框的习惯相反，
-    # 但这里"允许"才是这个框存在的理由，放右侧更顺手。
-    btn_w, btn_h = 150, 40
+    # 按钮：允许在右（主操作），拒绝在左。两边等宽、只放一个字，
+    # 是系统确认框的惯用形态，读起来不用停顿。
+    btn_w, btn_h = 128, 40
     gap = 16
     total = btn_w * 2 + gap
     left = (_WIDTH - total) / 2
     top = _HEIGHT - btn_h - 26
 
     _Button(
-        canvas, left, top, btn_w, btn_h, "先等等", face,
+        canvas, left, top, btn_w, btn_h, "否", face,
         bg=_BTN_DENY_BG, hover=_BTN_DENY_HOVER, fg=_BTN_FG,
         command=lambda: finish("deny"), bold=False,
     )
     _Button(
-        canvas, left + btn_w + gap, top, btn_w, btn_h, "行，你用", face,
+        canvas, left + btn_w + gap, top, btn_w, btn_h, "是", face,
         bg=_BTN_ALLOW_BG, hover=_BTN_ALLOW_HOVER, fg=_BTN_FG,
         command=lambda: finish("allow"),
     )
@@ -294,7 +293,7 @@ def _show(seconds: int) -> str:
         if left_s <= 0:
             finish("timeout")
             return
-        canvas.itemconfigure(countdown, text=f"{left_s} 秒后我开始")
+        canvas.itemconfigure(countdown, text=f"{left_s} 秒后控制")
         root.after(1000, tick, left_s - 1)
 
     tick(seconds)
