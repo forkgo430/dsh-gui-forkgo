@@ -71,7 +71,7 @@ _BTN_FG = (255, 255, 255)
 
 _CORNER = 14                  # 面板圆角
 _WIDTH = 420
-_HEIGHT = 240
+_HEIGHT = 252
 
 
 def _hex(rgb: tuple[int, int, int]) -> str:
@@ -230,18 +230,25 @@ def _show(seconds: int) -> str:
     ))
 
     canvas.create_text(
-        _WIDTH / 2, 62, text="AI 即将接管这台电脑",
+        _WIDTH / 2, 58, text="我用一下这台电脑",
         font=_font(face, 22, "bold"), fill=_hex(_TITLE_FG),
     )
 
     countdown = canvas.create_text(
-        _WIDTH / 2, 106, text="",
+        _WIDTH / 2, 100, text="",
         font=_font(face, 17), fill=_hex(_BODY_FG),
     )
 
+    # 正文改成聊天口气：说清「你在用我就不动手」和「只问这一次」两件事。
+    # 原文案「AI 即将接管这台电脑」是说明书语气，念起来像系统警告；
+    # 而这句话的真正用途只是借一下桌面，说得客气、具体就够了。
     canvas.create_text(
-        _WIDTH / 2, 142, text="你不回应、继续用电脑，控制权就一直在你手上。",
-        font=_font(face, 12), fill=_hex(_MUTED_FG),
+        _WIDTH / 2, 136, text="你要是正用着，我就不动。",
+        font=_font(face, 13), fill=_hex(_MUTED_FG),
+    )
+    canvas.create_text(
+        _WIDTH / 2, 158, text="点一次「行，你用」，之后就不打扰你了。",
+        font=_font(face, 13), fill=_hex(_MUTED_FG),
     )
 
     # 按钮：允许在右（主操作），拒绝在左。和 Windows 对话框的习惯相反，
@@ -250,15 +257,15 @@ def _show(seconds: int) -> str:
     gap = 16
     total = btn_w * 2 + gap
     left = (_WIDTH - total) / 2
-    top = _HEIGHT - btn_h - 28
+    top = _HEIGHT - btn_h - 26
 
     _Button(
-        canvas, left, top, btn_w, btn_h, "拒绝", face,
+        canvas, left, top, btn_w, btn_h, "先等等", face,
         bg=_BTN_DENY_BG, hover=_BTN_DENY_HOVER, fg=_BTN_FG,
         command=lambda: finish("deny"), bold=False,
     )
     _Button(
-        canvas, left + btn_w + gap, top, btn_w, btn_h, "允许", face,
+        canvas, left + btn_w + gap, top, btn_w, btn_h, "行，你用", face,
         bg=_BTN_ALLOW_BG, hover=_BTN_ALLOW_HOVER, fg=_BTN_FG,
         command=lambda: finish("allow"),
     )
@@ -287,7 +294,7 @@ def _show(seconds: int) -> str:
         if left_s <= 0:
             finish("timeout")
             return
-        canvas.itemconfigure(countdown, text=f"{left_s} 秒后开始")
+        canvas.itemconfigure(countdown, text=f"{left_s} 秒后我开始")
         root.after(1000, tick, left_s - 1)
 
     tick(seconds)
@@ -296,6 +303,25 @@ def _show(seconds: int) -> str:
     x = (root.winfo_screenwidth() - _WIDTH) // 2
     y = (root.winfo_screenheight() - _HEIGHT) // 3
     root.geometry(f"+{x}+{y}")
+
+    # 淡入：0 → 0.98，约 160 毫秒，每帧 16 毫秒。
+    # 无边框窗口直接出现是硬切，屏幕上会"啪"地多出一块深蓝。
+    # 淡入之后和四周边缘光的呼吸是同一个节奏，看起来像同一个东西亮起来。
+    try:
+        root.attributes("-alpha", 0.0)
+    except Exception:
+        pass
+
+    def fade(step: int) -> None:
+        if step > 10:
+            return
+        try:
+            root.attributes("-alpha", min(0.98, step / 10 * 0.98))
+        except Exception:
+            return
+        root.after(16, fade, step + 1)
+
+    fade(1)
     root.mainloop()
     return answer
 

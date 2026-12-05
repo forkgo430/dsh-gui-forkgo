@@ -118,13 +118,28 @@ class ControlCoordinator:
         self._glow_release_at: tuple[int, float] | None = None
         self.call_lease_timeout_seconds = 30.0
         self.policy = "relaxed"
-        self.consent_countdown_seconds = 10
+        self.consent_countdown_seconds = 5
         self._lock = threading.Lock()
         # Granted by the consent prompt; revoked whenever the person takes the desktop.
         self._consented = False
         # Refused, ignored while working, or took the desktop back: do not ask again until idle.
         self._declined = False
         self._consent_started = 0.0
+        # 一次同意之后的免打扰状态。
+        #
+        # 为什么需要它：原先每个 AI 控制周期结束落回 ready，`_consented` 就被
+        # `_set_locked` 清掉，下一次调用重新弹框、重新倒计时。智能体连着点十下
+        # 界面，人也得看十次同一个对话框 —— 高频调用时这是最贵的一段等待，
+        # 而且弹窗本身会抢焦点，比等待更烦。
+        #
+        # 语义定成「你说过一次行，此后就按你说的办」：除非用户自己重新操作桌面
+        # （进入 user 状态），否则不再打断。用户一动手就回到需要征求的状态。
+        self._consent_trusted = False
+        # 免打扰期间的两条放宽：空闲判定从 10 秒降到 1 秒（人刚停手就能接管），
+        # 一轮结束后的光罩宽限从 2 秒放到 20 秒（连续操作时边缘光不闪、不重建
+        # 叠加层，省掉每次重建加 ack 的往返）。
+        self.trusted_idle_seconds = 1.0
+        self.trusted_glow_grace_seconds = 20.0
         # Physical input stamped before this moment is not user activity: inf
         # while the prompt is open, then the moment the person allowed control.
         self._input_floor = 0.0
@@ -388,7 +403,7 @@ class ControlCoordinator:
             ):
                 self._glow_release_at = None
                 return False
-            if now - ended_at < self.glow_release_grace_seconds:
+            if now - ended_at < self._effective_glow_grace():
                 return False
             self._glow_release_at = None
             return self._set_locked("ready")
@@ -450,6 +465,10 @@ class ControlCoordinator:
             "glow_release_grace_seconds": self.glow_release_grace_seconds,
             "agent_idle_release_seconds": self.agent_idle_release_seconds,
             "glow_release_pending": self._glow_release_at is not None,
+            # 免打扰是否生效、生效时空闲判定降到几秒。高频调用时会话里唯一
+            # 能解释「这次为什么没弹框」的字段。
+            "consent_trusted": self._consent_trusted,
+            "effective_idle_seconds": self._idle_threshold(),
             **(
                 {"reason": self._fail_reason}
                 if state == "unavailable" and self._fail_reason
@@ -498,6 +517,9 @@ class ControlCoordinator:
             self.input_ledger.block_new()
         if state in ("user", "unavailable"):
             self._consented = False
+        if state == "user":
+            # 用户回到桌面：免打扰结束，下一次调用重新征求。
+            self._consent_trusted = False
         if state == "ready":
             self._declined = False
         elif state == "user" and previous == "ai":
@@ -546,7 +568,7 @@ class ControlCoordinator:
             self._state == "user"
             and not self._pressed
             and not self._mouse_down
-            and now - max(self._last_user, self._last_physical_event) >= self.idle_timeout_seconds
+            and now - max(self._last_user, self._last_physical_event) >= self._idle_threshold()
         ):
             return self._set_locked("ready")
         if (
@@ -561,9 +583,34 @@ class ControlCoordinator:
         # Otherwise AI control ends on release(), a user takeover, or shutdown.
         return False
 
+    def _idle_threshold(self) -> float:
+        """用户停手多久才允许 AI 接管。
+
+        已经同意过一次（`_consent_trusted`）时降到 1 秒：人刚停手就能接上，
+        不必每次等满 10 秒。用户重新操作会立刻把 trusted 清掉，回到 10 秒。
+        """
+        if self._consent_trusted:
+            return min(self.idle_timeout_seconds, self.trusted_idle_seconds)
+        return self.idle_timeout_seconds
+
+    def _effective_glow_grace(self) -> float:
+        """一轮结束后，边缘光留多久再撤。
+
+        免打扰期间放宽到 20 秒：连续调用之间不再反复撤掉、重建叠加层。
+        每次重建要重新渲染位图并等一次 ack，那条往返就是高频调用里剩下的
+        主要延迟。非免打扰时保持原来的 2 秒。
+        """
+        if self._consent_trusted:
+            return max(self.glow_release_grace_seconds, self.trusted_glow_grace_seconds)
+        return self.glow_release_grace_seconds
+
     def would_ask(self) -> bool:
         """Whether a call while the person uses the desktop should ask instead of failing."""
-        return self.consent_countdown_seconds > 0 and not self._declined
+        return (
+            self.consent_countdown_seconds > 0
+            and not self._declined
+            and not self._consent_trusted
+        )
 
     def open_consent(self) -> bool:
         """Start a consent prompt if this call would begin a new AI control period."""
@@ -573,6 +620,7 @@ class ControlCoordinator:
             if (
                 self._consented
                 or self._declined
+                or self._consent_trusted
                 or self.consent_countdown_seconds <= 0
                 or self._state not in ("ready", "user")
             ):
@@ -603,7 +651,14 @@ class ControlCoordinator:
                 self._last_user = now
                 changed = self._set_locked("user")
             self._consented = granted
-            self._declined = touched and not granted
+            # 「先等等」是明确的拒绝，不需要靠有没有检测到点击来判断。
+            # 原来只认 `touched`，一旦物理输入没落进窗口（点了按钮但钩子没记到），
+            # 拒绝就被当成没发生，下一次调用马上又弹出同一个框。
+            self._declined = answer == "deny" or (touched and not granted)
+            # 说过一次「行」就进入免打扰。超时但没人碰桌面也算：屏幕前没人，
+            # 就不该每次调用都等他回答。用户一动手会被 `_set_locked("user")` 清掉。
+            if granted:
+                self._consent_trusted = True
             result = self._snapshot_locked(now)
         if changed:
             self._notify(result)
@@ -616,6 +671,16 @@ class ControlCoordinator:
             changed = self._set_locked("unavailable") if self._emergency else self._tick_locked(now)
             if self._pressed or self._mouse_down:
                 raise ControlBlocked("PHYSICAL_INPUT_HELD", self._snapshot_locked(now))
+            # 免打扰期间只要人没按住鼠标键盘就直接接上，不再要求先等满空闲。
+            # 用户已经说过一次「行」，这时再拿「你好像在用电脑」把他挡回去，
+            # 换来的是每步调用多等一到十秒，与他要的高频连续操作正好相反。
+            if (
+                self._state == "user"
+                and self._consent_trusted
+                and not self._pressed
+                and not self._mouse_down
+            ):
+                changed = self._set_locked("ready") or changed
             if (
                 self._stop.is_set()
                 or self._emergency

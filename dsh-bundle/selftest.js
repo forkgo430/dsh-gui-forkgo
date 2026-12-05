@@ -214,9 +214,11 @@ if (!existsSync(patchPath)) {
     } else {
       ok('vendor/windows-mcp 是完整源码树');
 
-      // 本分支的两处改动必须在，否则静默退回上游行为
+      // 本分支的两处改动必须在，否则静默退回上游行为。
+      // 断言的是「中文」而不是某一句话：文案会改，判据不该跟着文案一起改。
       const art = join(vendor, 'windows_mcp', 'desktop', 'control_overlay_art.py');
-      if (existsSync(art) && readFileSync(art, 'utf8').includes('AI 正在控制这台电脑')) {
+      const artText = existsSync(art) ? readFileSync(art, 'utf8') : '';
+      if (/_NOTICE_TITLE = "[^"]*[\u4e00-\u9fa5]/.test(artText)) {
         ok('vendor 里屏幕提示是中文');
       } else {
         bad('vendor 里的屏幕提示还是英文');
@@ -497,10 +499,42 @@ async function checkConnect() {
       const art = join(pythonPath, 'windows_mcp', 'desktop', 'control_overlay_art.py');
       if (existsSync(art)) {
         const text = readFileSync(art, 'utf8');
-        if (text.includes('AI 正在控制这台电脑')) ok('屏幕提示文案是中文');
+        if (/_NOTICE_TITLE = "[^"]*[\u4e00-\u9fa5]/.test(text)) ok('屏幕提示文案是中文');
         else bad('屏幕提示文案还是英文（control_overlay_art.py 未覆盖）');
       } else {
         note('找不到 control_overlay_art.py，跳过文案检查');
+      }
+
+      // 授权只问一次：源码里必须有免打扰状态，并且 open_consent 会先看它。
+      // 少了这个判断，就会退回「每轮调用都弹框倒计时」的老行为。
+      const ctl = join(pythonPath, 'windows_mcp', 'desktop', 'control.py');
+      if (existsSync(ctl)) {
+        const text = readFileSync(ctl, 'utf8');
+        if (text.includes('_consent_trusted') && /self\._consent_trusted\s*\n?\s*or self\.consent_countdown_seconds/.test(text)) {
+          ok('授权只问一次（_consent_trusted 已接入 open_consent）');
+        } else {
+          bad('授权免打扰没接上（open_consent 未检查 _consent_trusted）');
+        }
+      }
+
+      // 弹窗文案要是口语，不能是「即将接管」那种说明书语气。
+      // 只看界面上真会显示的字（text= 与按钮文字），注释里引用旧文案不算。
+      const consent = join(pythonPath, 'windows_mcp', 'desktop', 'control_consent.py');
+      if (existsSync(consent)) {
+        const text = readFileSync(consent, 'utf8');
+        const shown = [
+          ...[...text.matchAll(/text=f?"([^"]*)"/g)].map((m) => m[1]),
+          ...[...text.matchAll(/,\s*"([^"]{2,8})",\s*face/g)].map((m) => m[1]),
+        ].join('|');
+        const need = ['我用一下这台电脑', '秒后我开始', '行，你用', '先等等'];
+        const miss = need.filter((word) => !shown.includes(word));
+        if (shown.includes('AI 即将接管')) {
+          bad('接管框文案还是说明书语气');
+        } else if (miss.length) {
+          bad(`接管框文案缺口语化措辞：${miss.join('、')}`);
+        } else {
+          ok('接管框文案是口语');
+        }
       }
     }
   } catch (e) {

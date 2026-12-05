@@ -135,11 +135,15 @@ Origin 一样大，表现出来是"点偏了"而不是报错。UI 树给的坐�
 
 这个工具会抢占真实鼠标键盘。人在键盘前动一下就会打架。
 
-- 开场先 `ControlStatus` 看当前状态（`state` / `policy` / `idle_timeout_seconds` / `glow_release_pending`）
+- 开场先 `ControlStatus` 看当前状态（`state` / `policy` / `consent_trusted` /
+  `effective_idle_seconds` / `glow_release_pending`）
 - 干完活主动 `ControlStatus(release=true)` 交还，不要让用户等你
-- 1.3.1 起一轮调用结束后有 2 秒宽限期（`glow_release_grace_seconds`），宽限期内没有新调用
-  就自动撤掉蓝光和面板。但别指望它：宽限期只管「这一轮结束了」，`agent_idle_release_seconds`
-  （120 秒）才是兜底，中间这段时间光一直亮着。显式 `release` 永远是对的
+- 接管只问一次。第一次会弹「我用一下这台电脑」，用户点「行，你用」或放着不管走完倒计时，
+  之后 `consent_trusted` 就是真，后续调用不再弹框、不再等倒计时，直接干。
+  用户自己重新动鼠标键盘才会清掉，那时下一次调用会再问一次。
+  高频连续点击的场景不要再自作聪明地"每步之间停一下等用户确认"，那正是这一版要去掉的等待
+- 连续操作时的挪光节奏：`consent_trusted` 为真，一轮结束后的边缘光宽限从 2 秒放到 20 秒，
+  用户空闲多久后能被接管从 10 秒降到 1 秒。所以连着调用的间隔里蓝光不会一闪一闪
 - 需要长时间操作时，先说一句"接下来会接管鼠标键盘"
 
 默认策略是 `relaxed`：`Input` 的所有动作会先拿桌面所有权（含剪贴板）；

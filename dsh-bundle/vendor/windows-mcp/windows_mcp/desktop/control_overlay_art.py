@@ -18,7 +18,7 @@ _GLOW_CORNER_RADIUS = 28
 _CURSOR_SIZE = 88
 _CURSOR_LABEL = "AI"
 _RIPPLE_SIZE = 96
-_RIPPLE_FRAMES = 9
+_RIPPLE_FRAMES = 14
 _FONT_DIR = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
 _NOTICE_GLOW_PAD = 32
 _BREATH_PERIOD_SECONDS = 3.0
@@ -30,7 +30,7 @@ _BREATH_MIN_ALPHA = 140
 # 字号也一并压小了：上游 `range(24, 7, -1)` 在 1920 宽的屏上会取到 24 → 标题 32px，
 # 面板高 160px 上下，压着一整条顶边，看着像弹窗。现在上限 16 → 标题 24px，
 # 面板降到 120px 上下，仍然隔着一个房间看得见，但不再抢视线。
-_NOTICE_TITLE = "AI 正在控制这台电脑"
+_NOTICE_TITLE = "我在操作电脑，你随时能收回"
 _NOTICE_SHORTCUT = "Ctrl + Alt + Shift + Backspace"
 _NOTICE_MOUSE_HINT = "大幅移动鼠标"
 _NOTICE_HINT = f"或按 {_NOTICE_SHORTCUT} 接管"
@@ -102,8 +102,16 @@ def _load_font(faces: tuple[str, ...], size: int) -> ImageFont.FreeTypeFont | Im
 
 
 def _breath_opacity(elapsed: float) -> int:
-    """Start bright and cycle smoothly while keeping the control cue visible."""
-    strength = (1 + math.cos(2 * math.pi * elapsed / _BREATH_PERIOD_SECONDS)) / 2
+    """Start bright and cycle smoothly while keeping the control cue visible.
+
+    在主正弦上叠一点二次谐波：每个周期的波峰高度、半个周期的最低点都不完全一样。
+    纯正弦跑到第三轮就听得出节拍器的味道，用户会觉得"同一段动画在循环"；
+    加 3.5% 的谐波不改变"边缘光在呼吸"这件事，只是让它不那么机械。
+    """
+    phase = 2 * math.pi * elapsed / _BREATH_PERIOD_SECONDS
+    strength = (1 + math.cos(phase)) / 2
+    strength += 0.035 * math.sin(2 * phase + 0.7)
+    strength = min(1.0, max(0.0, strength))
     return round(_BREATH_MIN_ALPHA + (255 - _BREATH_MIN_ALPHA) * strength)
 
 
@@ -263,19 +271,36 @@ def _draw_cursor_label(image: Image.Image, color: tuple[int, int, int]) -> None:
 
 
 def _ripple_frames(color: tuple[int, int, int]) -> list[bytes]:
-    """Render an expanding, fading ring that marks where AI clicked."""
+    """Render an expanding, fading ring pair that marks where AI clicked.
+
+    两圈而不是一圈：主环是这次点击，尾随的第二圈延迟 0.42 个周期、更细更淡。
+    一个点落进水面本来就不止一条线；单圈的那个在 96px 里扩散得太快，
+    看着更像"闪了一下"而不是"点下去了"。延迟取 0.42 而不是 0.28，是因为
+    0.28 时两圈半径差只有十来像素，缩到 96px 后几乎重合，看起来仍是一圈。
+    """
     scale = 4  # Supersample so the thin ring stays smooth after downsizing.
     size = _RIPPLE_SIZE * scale
     frames = []
     for index in range(_RIPPLE_FRAMES):
         progress = (index + 1) / _RIPPLE_FRAMES
-        radius = (6 + progress * (_RIPPLE_SIZE / 2 - 9)) * scale
         image = Image.new("RGBA", (size, size), (*color, 0))
-        ImageDraw.Draw(image).ellipse(
+        draw = ImageDraw.Draw(image)
+        radius = (6 + progress * (_RIPPLE_SIZE / 2 - 9)) * scale
+        draw.ellipse(
             (size / 2 - radius, size / 2 - radius, size / 2 + radius, size / 2 + radius),
             outline=(*color, round(240 * (1 - progress) ** 0.7)),
             width=3 * scale,
         )
+        lag = max(0.0, progress - 0.42)
+        if lag > 0:
+            trail = (6 + lag * (_RIPPLE_SIZE / 2 - 9)) * scale
+            alpha = round(185 * (1 - progress) ** 0.9)
+            if alpha > 4:
+                draw.ellipse(
+                    (size / 2 - trail, size / 2 - trail, size / 2 + trail, size / 2 + trail),
+                    outline=(*color, alpha),
+                    width=2 * scale,
+                )
         image = image.resize((_RIPPLE_SIZE, _RIPPLE_SIZE), Image.Resampling.LANCZOS)
         frames.append(premultiplied_bgra(image, 1.0))
     return frames

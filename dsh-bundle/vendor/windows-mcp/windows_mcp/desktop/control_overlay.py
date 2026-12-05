@@ -31,7 +31,13 @@ logger = logging.getLogger(__name__)
 
 _REFRESH_SECONDS = 0.05
 _ACK_TIMEOUT_SECONDS = 3.0
-_RIPPLE_SECONDS = 0.45
+_RIPPLE_SECONDS = 0.62
+# 出现 / 消失的过渡时长。0.2 秒约等于人眼看"亮起来"的最短可感时长，
+# 再短就是硬切，再长会让首帧延迟影响手感（第一条边光要等它亮完）。
+_FADE_IN_SECONDS = 0.22
+_FADE_OUT_SECONDS = 0.16
+# 光标那一圈的呼吸相位比边缘光早这么多秒（周期 3 秒的约 1/6）。
+_RING_PHASE_OFFSET = 0.55
 _SW_HIDE = 0
 _WDA_EXCLUDEFROMCAPTURE = 0x00000011
 _BLUE = (45, 145, 255)
@@ -429,6 +435,14 @@ class _Indicator:
         visible = False
         was_shown = False
         breath_started = 0.0
+        # 淡入淡出用的时间戳。硬切（直接 ShowWindow）在 20fps 的刷新节奏下
+        # 就是屏幕上"啪"地多出四条蓝边，和呼吸光放在一起像两段不同的动画。
+        # 用 0.2 秒把亮度从 0 拉起来、0.15 秒收回去，才是同一个东西在呼吸。
+        fade_in_started = 0.0
+        fade_out_started = 0.0
+        # 顶部的提示面板：不呼吸的那一层，滑入动效要单独动它。
+        panel_layer: _Layer | None = None
+        panel_base: tuple[int, int] | None = None
         try:
             self.heartbeat = time.monotonic()
             self.started.set()
@@ -443,6 +457,8 @@ class _Indicator:
                     shown = active or self.consent
                     amber = pending or not active
                     ripple, self.ripple = self.ripple, None
+                if was_shown and not shown:
+                    fade_out_started = time.monotonic()
                 if shown:
                     if not was_shown:
                         breath_started = time.monotonic()
@@ -466,18 +482,53 @@ class _Indicator:
                             ring.hide()
                             visible = False
                     else:
-                        opacity = _breath_opacity(time.monotonic() - breath_started)
-                        for layer in layers:
-                            if layer.breathes:
-                                layer.set_opacity(opacity)
-                        if not amber:
-                            ring.set_opacity(opacity)
+                        now = time.monotonic()
                         if not visible:
                             for layer in layers:
                                 layer.show()
                             if not amber:
                                 ring.show()
                             visible = True
+                            fade_in_started = now
+                            fade_out_started = 0.0
+                            panel_layer = next(
+                                (layer for layer in layers if not layer.breathes), None
+                            )
+                            panel_base = (
+                                (panel_layer.x, panel_layer.y) if panel_layer else None
+                            )
+                        # 淡入系数乘在呼吸上，而不是取代它：单个淡入会先亮后
+                        # 忽明忽暗，两个动画各自跑就成了"闪一下再喘气"。
+                        fade = 1.0
+                        if fade_in_started > 0:
+                            fade = (now - fade_in_started) / _FADE_IN_SECONDS
+                            if fade >= 1.0:
+                                fade = 1.0
+                                fade_in_started = 0.0
+                        eased = 1 - (1 - fade) ** 3
+                        opacity = round(_breath_opacity(now - breath_started) * eased)
+                        for layer in layers:
+                            if layer.breathes:
+                                layer.set_opacity(opacity)
+                        if not amber:
+                            # 光标那一圈比边缘光早半个相位：光看起来是从屏幕边上
+                            # 流向光标的，而不是两处各自明灭。
+                            ring.set_opacity(
+                                round(
+                                    _breath_opacity(
+                                        now - breath_started + _RING_PHASE_OFFSET
+                                    )
+                                    * eased
+                                )
+                            )
+                        if panel_layer is not None and panel_base is not None:
+                            # 面板从上沿滑下来 10px 再停住，和淡入同步。
+                            # 它本来就是贴顶的，直接出现像是网页 loading 完成；
+                            # 这一小段位移让它"落"到位置上。
+                            panel_layer.move(
+                                panel_base[0],
+                                panel_base[1] - round(10 * (1 - eased)),
+                            )
                         if not amber:
                             point = wintypes.POINT()
                             if _user32.GetCursorPos(ctypes.byref(point)):
@@ -485,11 +536,29 @@ class _Indicator:
                         else:
                             ring.hide()
                 elif visible:
-                    for layer in layers:
-                        layer.hide()
-                    if ring:
-                        ring.hide()
-                    visible = False
+                    # 淡出：先降透明度，降到 0 再真正隐藏。宽限期到的时候
+                    # 屏幕上四条蓝边应该是"退下去"，不是"被切掉"。
+                    now = time.monotonic()
+                    fade = 1.0
+                    if fade_out_started > 0:
+                        # 从 1 递减到 0。写成递增的话第一帧会先被打成全黑再慢慢
+                        # 变亮，等于"闪一下再消失"，比硬切更难看。
+                        fade = 1.0 - (now - fade_out_started) / _FADE_OUT_SECONDS
+                    if fade > 0.0:
+                        eased = 1 - (1 - max(0.0, min(1.0, fade))) ** 2
+                        opacity = round(_breath_opacity(now - breath_started) * eased)
+                        for layer in layers:
+                            if layer.breathes:
+                                layer.set_opacity(opacity)
+                        if ring:
+                            ring.set_opacity(opacity)
+                    else:
+                        for layer in layers:
+                            layer.hide()
+                        if ring:
+                            ring.hide()
+                        visible = False
+                        fade_out_started = 0.0
                 if ripple is not None:
                     ripple_point, ripple_start = ripple, time.monotonic()
                 frame = -1

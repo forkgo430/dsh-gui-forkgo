@@ -48,7 +48,9 @@ class ControlConfig:
     idle_timeout_seconds: float = 10.0
     policy: str = "relaxed"
     # Countdown before AI starts a new control period; 0 disables the prompt.
-    consent_countdown_seconds: int = 10
+    # 默认 5 秒：够看清一句话，又不至于让高频调用第一步就先等十秒。
+    # 这段倒计时只在整个会话的第一次出现，之后按用户那一次的回答走。
+    consent_countdown_seconds: int = 5
 
 
 @dataclass
