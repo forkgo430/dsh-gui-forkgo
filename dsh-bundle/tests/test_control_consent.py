@@ -12,6 +12,15 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("PYTHONUTF8", "1")
+
+# CI 的 runner 是 Windows Server，控制台代码页 1252，打印中文会
+# UnicodeEncodeError。自己把 stdout 改成 UTF-8，不指望调用方记得设。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vendor" / "windows-mcp"))
 
 from windows_mcp.desktop.control import ControlCoordinator  # noqa: E402

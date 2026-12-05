@@ -18,6 +18,16 @@ import tempfile
 from pathlib import Path
 
 os.environ.setdefault("PYTHONUTF8", "1")
+
+# CI 的 runner 是 Windows Server，控制台代码页是 1252，打印中文直接
+# UnicodeEncodeError 而不是测试失败。这里改掉 stdout 的编码，
+# 不依赖调用方记得设 PYTHONUTF8。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 BUNDLE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BUNDLE / "vendor" / "windows-mcp"))
 
