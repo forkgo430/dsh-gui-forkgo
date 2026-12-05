@@ -23,13 +23,37 @@
 param(
     [string]$StateFile = "",
     [int]$IntervalMs = 1500,
-    # 要不要自动关对话框。关的是 #32770 一类，包括 UAC、报错框、安装确认框。
+    # 要不要关对话框。默认只关"已知会卡住自动化"的那几类（见 $KnownTitles）：
+    # #32770 里还有"是否保存更改""要覆盖吗"这种，替用户按下"是"等于丢数据。
     [string]$CloseDialogs = "true",
+    # 见框就关（旧行为）。除明确要，不要开。
+    [string]$AllDialogs = "false",
     # 除了这些标题之外都关。空表示不设白名单。
     [string]$KeepTitles = "",
+    # 参数文件（JSON）。给了它就用它，不再看命令行上的其他参数 ——
+    # 命令行是拼出来的，标题里带引号或 & 就能把结构改掉。
+    [string]$Config = "",
     # 最长活多久（秒）。子会话销毁时进程会被一起带走，这个只是兜底。
     [int]$MaxSeconds = 28800
 )
+
+# 参数文件优先。里面全是结构化字段，不用转义。
+if ($Config) {
+    try {
+        $cfg = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($cfg.state_file) { $StateFile = [string]$cfg.state_file }
+        if ($null -ne $cfg.interval_ms) { $IntervalMs = [int]$cfg.interval_ms }
+        if ($null -ne $cfg.close_dialogs) { $CloseDialogs = [string]$cfg.close_dialogs }
+        if ($null -ne $cfg.all_dialogs) { $AllDialogs = [string]$cfg.all_dialogs }
+        if ($cfg.keep_titles) {
+            $KeepTitles = (@($cfg.keep_titles) -join ';')
+        }
+        if ($null -ne $cfg.max_seconds) { $MaxSeconds = [int]$cfg.max_seconds }
+    }
+    catch {
+        Write-Host "读参数文件失败（$Config）：$($_.Exception.Message)"
+    }
+}
 
 $ErrorActionPreference = "Continue"
 
@@ -89,12 +113,20 @@ if ($mySession -eq $consoleSession) {
 }
 
 $closeEnabled = $CloseDialogs.Trim().ToLower() -in @('true', '1', 'yes', 'on')
+$allDialogs = $AllDialogs.Trim().ToLower() -in @('true', '1', 'yes', 'on')
 $keep = @()
 if ($KeepTitles) {
     $keep = $KeepTitles -split '[;,]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
 }
 
+# 只关这些。都是"人不在跟前就会永远卡住"的框：
+#   - UAC 的同意/凭据框（在安全桌面上时够不着，同会话的普通确认框够得着）
+#   - "未响应"提示（不点它，窗口就一直是那个状态）
+# 故意不含"保存""覆盖""删除"这类会改数据或丢数据的确认框。
+$KnownTitles = @('用户账户控制', 'Windows 安全', 'User Account Control', '未响应', 'Not Responding')
+
 $closedTotal = 0
+$closedTitles = New-Object System.Collections.ArrayList
 $started = Get-Date
 $lastWrite = [datetime]::MinValue
 
@@ -105,7 +137,10 @@ function Write-State($beat) {
         session = $mySession
         console_session = $consoleSession
         close_dialogs = $closeEnabled
+        all_dialogs = $allDialogs
         closed_total = $closedTotal
+        # 关了什么框必须留痕：这一层在父会话里看不见，事后唯一的证据就是这个文件。
+        closed_titles = @($closedTitles)
         beat = $beat
         started = $started.ToString('HH:mm:ss')
         now = (Get-Date).ToString('HH:mm:ss')
@@ -136,7 +171,21 @@ while ($true) {
                 if ($d.Title -like "*$k*") { $skip = $true; break }
             }
             if ($skip) { continue }
-            if ([GuardNative]::Close($d.Hwnd)) { $closedTotal++ }
+
+            # 默认只关已知会卡住的那几类。见框就关是旧行为，要显式 -AllDialogs 才会开。
+            if (-not $allDialogs) {
+                $matched = $false
+                foreach ($k in $KnownTitles) {
+                    if ($d.Title -like "*$k*") { $matched = $true; break }
+                }
+                if (-not $matched) { continue }
+            }
+
+            if ([GuardNative]::Close($d.Hwnd)) {
+                $closedTotal++
+                $closedTitles.Add("$($d.Title) (pid $($d.Pid))") | Out-Null
+                while ($closedTitles.Count -gt 20) { $closedTitles.RemoveAt(0) }
+            }
         }
     }
 

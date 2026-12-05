@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 import codecs
+import ctypes
 import fnmatch
 import logging
 import shutil
@@ -264,27 +265,108 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
         return f'Error moving: {e}'
 
 
-def delete_path(path: str, recursive: bool = False) -> str:
-    """Delete a file or directory, removing links without following their targets."""
+class _SHFILEOPSTRUCTW(ctypes.Structure):
+    _fields_ = [
+        ('hwnd', ctypes.c_void_p),
+        ('wFunc', ctypes.c_uint),
+        ('pFrom', ctypes.c_wchar_p),
+        ('pTo', ctypes.c_wchar_p),
+        ('fFlags', ctypes.c_uint16),
+        ('fAnyOperationsAborted', ctypes.c_int),
+        ('hNameMappings', ctypes.c_void_p),
+        ('lpszProgressTitle', ctypes.c_wchar_p),
+    ]
+
+
+_FO_DELETE = 3
+_FOF_SILENT = 0x0004
+_FOF_NOCONFIRMATION = 0x0010
+_FOF_ALLOWUNDO = 0x0040
+_FOF_NOERRORUI = 0x0400
+_FOF_WANTNUKEWARNING = 0x4000
+
+
+def _recycle(target: Path) -> tuple[bool, str]:
+    """Move a path to the Recycle Bin. Returns (ok, detail).
+
+    为什么不用 shutil.rmtree 直接删：这个工具是给模型用的，模型会把路径算错。
+    删进回收站，人还有一步反悔；删进虚空，就只剩重做。``SHFileOperationW``
+    加 ``FOF_ALLOWUNDO`` 是 Windows 唯一稳定的"进回收站"入口。
+
+    失败不降级成永久删除——U 盘、网络盘、超过回收站配额的体积都会失败，
+    这时候静默删掉是最坏的选择，交给调用方自己决定要不要 permanent。
+    """
+    if os.name != 'nt':
+        return False, 'Recycle Bin is only available on Windows.'
+
+    raw = str(target)
+    # SHFileOperation 不认 \\?\ 长路径前缀，喂进去会直接报错。
+    if raw.startswith('\\\\?\\'):
+        raw = raw[4:]
+
+    op = _SHFILEOPSTRUCTW()
+    op.hwnd = None
+    op.wFunc = _FO_DELETE
+    # pFrom 必须是双 null 结尾的路径表，哪怕只有一条。
+    op.pFrom = raw + '\0\0'
+    op.pTo = None
+    op.fFlags = (_FOF_ALLOWUNDO | _FOF_NOCONFIRMATION | _FOF_SILENT
+                 | _FOF_NOERRORUI)
+    op.fAnyOperationsAborted = 0
+    op.hNameMappings = None
+    op.lpszProgressTitle = None
+
+    try:
+        result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    except (AttributeError, OSError) as e:
+        return False, f'SHFileOperationW unavailable: {e}'
+    if result != 0:
+        return False, f'SHFileOperationW failed with code 0x{result & 0xFFFF:04x}'
+    if op.fAnyOperationsAborted:
+        return False, 'The operation was aborted by the shell.'
+    return True, 'moved to Recycle Bin'
+
+
+def delete_path(path: str, recursive: bool = False, permanent: bool = False) -> str:
+    """Delete a file or directory.
+
+    Links are removed without following their targets. By default the target goes
+    to the Recycle Bin, so a wrong path is recoverable; ``permanent=True`` deletes
+    outright for the cases where that is the point (temp files, build output).
+    """
     target = Path(path).absolute()
 
     try:
+        if not target.exists() and not target.is_symlink():
+            return f'Error: Path not found: {target}'
+        if target.is_dir() and not target.is_symlink() and not recursive:
+            if any(target.iterdir()):
+                return f'Error: Directory is not empty: {target}. Set recursive=True to delete non-empty directories.'
+
+        if not permanent:
+            # 类型要在删除之前问：删完 is_dir() 就是 False，回显会把目录说成文件。
+            kind = 'directory' if target.is_dir() else 'file'
+            ok, detail = _recycle(target)
+            if ok:
+                return f'Deleted {kind} ({detail}): {target}'
+            return (
+                f'Error: could not move to the Recycle Bin: {detail}\n'
+                f'Path: {target}\n'
+                'Nothing was deleted. Pass permanent=True to delete it outright '
+                '(this cannot be undone).'
+            )
+
         if target.is_symlink():
             target.unlink()
             return f'Deleted file: {target}'
         if target.is_junction():
             target.rmdir()
             return f'Deleted directory: {target}'
-        if not target.exists():
-            return f'Error: Path not found: {target}'
         if target.is_file():
             target.unlink()
             return f'Deleted file: {target}'
         elif target.is_dir():
             if not recursive:
-                # Check if directory is empty
-                if any(target.iterdir()):
-                    return f'Error: Directory is not empty: {target}. Set recursive=True to delete non-empty directories.'
                 target.rmdir()
             else:
                 _rmtree(target)

@@ -22,7 +22,7 @@ metadata:
 | `Screen` | 看屏幕 | `mode`：`full` 控件树 + 图 / `fast` 只出图 / `displays` 显示器与 DPI；另有 `force_image` |
 | `Input` | 动手 | `action`：click / type / scroll / move / shortcut / wait / wait_for / multi_select / multi_edit / clipboard_get / clipboard_set / sequence |
 | `Programs` | 开程序、管窗口、查杀进程 | `mode`：launch / launch_executable / resize / switch / list / kill |
-| `System` | 命令、文件、注册表 | `mode`：文件 8 种 + 注册表 `reg_*` 4 种 + `shell` |
+| `System` | 命令、文件、注册表 | `mode`：文件 8 种（`delete` 另有 `permanent`）+ 注册表 `reg_*` 4 种 + `shell` |
 | `Scrape` | 抓网页 | `url` / `query` / `use_dom` / `use_sampling` |
 | `ControlStatus` | 谁在控制 | `release=true` 交还 |
 | `VirtualDesktop` | 任务栏那几组窗口 | `action` 八种 |
@@ -181,7 +181,7 @@ Windows 11 上起名可用，`list` 的 `naming` 会是 `true`。虚拟桌面接
 | `start` | 起一个常驻宿主进程建子会话，默认 1280×720 | 约 16 秒 |
 | `stop` | 让宿主断开，`WTSLogoffSession` 注销会话 | 约 2 秒 |
 | `inject` | 往子会话的 explorer 里注入 DLL | 需要 `dll_path`；本机没有编译器，这条路上游留着但没法自建 DLL |
-| `guard` | 会话内守护：自动关 #32770 对话框（UAC、报错框、安装确认框）。`enable` 挂/撤，`close_dialogs` 关不关，`keep_titles` 白名单 | 改 HKCU 的 Run 键，不碰当前桌面 |
+| `guard` | 会话内守护：默认只关会卡住自动化的几类框（UAC、Windows 安全、「未响应」）。`enable` 挂/撤，`close_dialogs` 关不关，`keep_titles` 白名单，`all_dialogs` 恢复"见 #32770 就关" | 改 HKCU 的 Run 键，不碰当前桌面 |
 | `forget` | 删掉存下的凭据 |，|
 
 `start` 会在主屏右下角摆一个预览窗，里面是子会话的实时画面。用户能看见
@@ -201,8 +201,13 @@ AI 在里面做什么，但 AI 的动作发生在另一个会话里，碰不到�
 所以 UAC、报错框、安装确认框这类弹窗只能靠守护进程在子会话里面关掉。
 
 `start` 默认已经挂上它，`stop` 自动撤下。要确认它活没活，看 `status` 里的
-`guard.running`（心跳）和 `guard.closed_total`（关了几个）。想让它别关窗只挂载，
-传 `start(close_dialogs=false)`；想保留某些标题不关，用 `keep_titles` 传分号分隔的白名单。
+`guard.running`（心跳）、`guard.closed_total`（关了几个）和 `guard.closed_titles`
+（最近关掉的框标题）。想让它别关窗只挂载，传 `start(close_dialogs=false)`；
+想保留某些标题不关，用 `keep_titles` 传分号分隔的白名单。
+
+默认只关明确会卡住流程的几类框。写字板问「是否保存更改」这种不该替用户决定 ——
+需要它连普通对话框一起关时才传 `all_dialogs=true`，并且提前跟用户说明。
+被关掉的标题记在状态里，用户问"你关了什么"能答上来。
 
 子会话的存活绑在宿主进程上。 宿主一退会话立刻掉线。插件重载不影响它 ，
 宿主是独立进程。用完记得 `stop`，不然会堆孤儿会话，每个几百 MB。
@@ -221,6 +226,11 @@ AI 在里面做什么，但 AI 的动作发生在另一个会话里，碰不到�
 `kill`、`Input` 的 `clipboard_set` 都能改东西。
 
 - 删文件、改注册表、杀进程、关闭文档之前先说一句，别默默干
+- `delete` 默认把东西放进回收站，用户能还原；确实要抹掉才写 `permanent=true`。
+  回收站不可用的盘（U 盘、网络盘）会直接报错，这不是失败，换法子前先跟用户说
+- `kill` 只能杀一个：给 `pid`，或者给一个只匹配到一个进程的名字。给 `name` 而匹配到
+  多个时会返回清单让你挑，不会替你选。系统核心进程、当前会话自己和它的父进程链
+  一律拒绝 —— 遇到拒绝就去查这个进程是什么，不要换成 `shell` 里的 `Stop-Process` 绕过去
 - `System(mode="shell")` 是整台机器的 shell，不是沙箱 ， 它不受 DSH 的文件沙箱限制
 - 写文件优先用 `write` / `edit` 工具，不必绕道 `shell`
 - `clipboard_set` 覆盖的是用户真的剪贴板，别拿它当工具之间的传参通道

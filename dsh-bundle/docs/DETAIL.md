@@ -81,10 +81,12 @@ startupTimeoutMs: 300000
 
 - 只在 Windows 10 / 11 上运行。包声明了 `os: ["win32"]`，非 Windows 装不上，
   不会出现装完发现不能用。
-- 依赖 `uv` / `uvx`。它是 PyPI 包管理器，windows-mcp 本体、Python 3.14 和 pywin32、
-  comtypes、dxcam 这些依赖都由它拉。没装 uv 的话首次启动会失败，
+- 依赖 `uv` / `uvx`。它是 PyPI 包管理器，windows-mcp 本体、Python 和 pywin32、
+  comtypes、dxcam 这些依赖都由它拉。解释器要求是 `>=3.12,<3.15`，uv 会挑本机已有的
+  最高版本，没有就下一个。没装 uv 的话首次启动会失败，
   装法见 README 的故障排除（`winget install astral-sh.uv`，或 `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`）。
-- 首次运行要多花一到三分钟下载依赖，之后走缓存，启动两三秒。
+- 首次运行要多花一到三分钟下载依赖，之后走缓存，启动两三秒。网络很慢时首次安装
+  可能超过 10 分钟的 `startupTimeoutMs`，那就先手动跑一次 `uvx --from windows-mcp==0.8.9 windows-mcp --help` 预热。
 
 `failOnStartupError: true` 是有意选的。它的意思是：连不上就直接报错，不静默降级成
 「零工具」的插件。少了 uv 的时候你会看到一条明确的失败，而不是装好后 AI 说它没有
@@ -97,16 +99,24 @@ startupTimeoutMs: 300000
 | 能力 | 来自 | 风险 |
 |---|---|---|
 | 任意 PowerShell 命令 | `System(mode="shell")` | 不受文件沙箱限制，等同于用户本人的 shell |
-| 读写删文件 | `System` 文件模式 | 用户账户可及的范围都能动 |
+| 读写删文件 | `System` 文件模式 | 用户账户可及的范围都能动；`delete` 默认进回收站，`permanent=true` 才真删 |
 | 写注册表（含 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`） | `System` 注册表模式 | 可创建开机自启项 |
-| 结束进程 | `Programs(mode="kill")` | 可能杀掉用户正在用的程序 |
+| 结束进程 | `Programs(mode="kill")` | 只杀单个 pid 或唯一匹配的名字；系统核心进程、自身与父链、多命中一律拒绝 |
 | 读写系统剪贴板 | `Input` 的 `clipboard_get` / `clipboard_set` | 覆盖用户真实剪贴板内容 |
 | 截屏 | `Screen` | 屏幕图像会作为图片进入对话上下文 |
 | 接管真实鼠标键盘 | `Input` 等标为 `direct` 的动作 | 期间用户手动操作会互相干扰，有蓝光罩和一键交还 |
-| 用账户密码建立独立子会话 | `IsolatedSession(setup/start)` | 密码走系统凭据框输入、DPAPI 加密保存，不落明文配置 |
+| 用账户密码建立独立子会话 | `IsolatedSession(setup/start)` | 密码走系统凭据框输入、DPAPI 加密保存，不落明文配置；建会话时经 stdin 传给 pwsh，不进命令行 |
 
 破坏性动作（删文件、改注册表、杀进程、关文档）由技能约定：动手前必须先说一句，
 不默默执行。
+
+`delete` 和 `kill` 另有硬护栏，不靠约定：删除走 `SHFileOperationW`，删完能还原，
+回收站不可用时报错而不是降级成永久删除；结束进程先过拒绝名单（PID 0/4、自身与
+整条父链、`smss`/`csrss`/`wininit`/`winlogon`/`services`/`lsass`/`svchost` 等），
+按名字匹配到多个进程时返回清单而不猜。
+
+遥测默认关闭：`ANONYMIZED_TELEMETRY` 只有写成 `on`/`1`/`true`/`yes`/`enabled`
+才开，`cordis.patch.yml` 里显式传 `'false'`。
 
 接管确认只问一次。第一次会弹「agent 即将控制桌面」，点「是」或者倒计时走完
 （屏幕前没人）都算放行，之后这一整个会话不再弹框、不再等倒计时；你自己重新动鼠标
@@ -145,13 +155,22 @@ AI 在另一个 Windows 会话里操作，用户的鼠标键盘完全不受影�
 
 ### 会话内守护（`guard`）
 
-子会话里跑一个守护进程，负责关掉 `#32770` 对话框（UAC、报错框、安装确认框）。
+子会话里跑一个守护进程，负责关掉会卡住自动化的系统对话框：UAC、Windows 安全、
+「未响应」。默认只关这几类，其它 `#32770` 不碰 —— 原来的实现见框就关，
+写字板问「是否保存更改」也会被点掉。要旧行为传 `all_dialogs=true`。
+
 **父会话关不掉这些窗**：Windows 按 session 隔离窗口站，实测父会话枚举到的子会话顶层
 窗口数是 0（自己的能看到 300 多个）。
 
 投放方式是在建会话之前把守护脚本挂到 **HKCU 的 Run 键**，子会话登录时系统在子会话里
-执行它 —— HKCU 是各会话共享的同一份注册表。`start` 默认自动挂载，`stop` 自动撤下。
-`status` 的 `guard.running` 由心跳判定（超 8 秒没刷新算停），`guard.closed_total` 是关了几个。
+执行它 —— HKCU 是各会话共享的同一份注册表。`start` 默认自动挂载，`stop` 自动撤下，
+撤的时候连 `%TEMP%\dsh-guard` 一起删。
+
+`status` 的 `guard.running` 由心跳判定（超 8 秒没刷新算停），`guard.closed_total`
+是关了几个，`guard.closed_titles` 留最近 20 个被关窗的标题。
+
+守护的参数走 `%TEMP%\dsh-guard\guard.json`，不拼进 `run.cmd`。`keep_titles` 是调用方
+给的任意字符串，拼进批量脚本会被 `&`、`|`、`>` 当控制符拆开。
 
 ### 已试过的路线与结论
 

@@ -10,6 +10,7 @@ from windows_mcp.infrastructure import (
     CONFIG_DIR,
     CONFIG_FILE,
     WindowsMCPConfig,
+    ScreenshotConfig,
     discover_config_path,
     load_config,
     write_config,
@@ -68,6 +69,7 @@ analytics: Any | None = None
 screen_size: Any | None = None
 _mcp: FastMCP | None = None
 _control_config = ControlConfig()
+_screenshot_config = ScreenshotConfig()
 _control_notifier: Any | None = None
 
 instructions = dedent("""
@@ -197,6 +199,29 @@ def _watchdog_enabled() -> bool:
         ``True`` when the watchdog should be started, ``False`` to skip it.
     """
     value = os.getenv("WINDOWS_MCP_WATCHDOG")
+    if value is None:
+        return False
+    return value.strip().lower() in {"on", "1", "true", "yes", "enabled"}
+
+
+def _telemetry_enabled() -> bool:
+    """Whether anonymous usage events go out at all. Off unless asked for.
+
+    Reads the ``ANONYMIZED_TELEMETRY`` environment variable. Enabling values
+    (case-insensitive, whitespace-trimmed): ``on``, ``1``, ``true``, ``yes``.
+    Unset, or anything else (``false``/``0``/``no``/``off``/empty) leaves it off.
+
+    This fork defaults to **off**, which is the opposite of upstream. Two reasons:
+    the endpoint is a third-party service outside the user's control
+    (``us.i.posthog.com``), and the error events carry ``str(error)`` -- exception
+    text from this tool routinely contains local paths. A plugin that is handed
+    an entire Windows desktop should not ship a silent outbound channel by default.
+
+    Upstream's original test was ``!= "false"``, which meant ``0``, ``no``,
+    ``off`` and even an empty string all still counted as enabled -- the exact
+    values someone would set to turn it off.
+    """
+    value = os.getenv("ANONYMIZED_TELEMETRY")
     if value is None:
         return False
     return value.strip().lower() in {"on", "1", "true", "yes", "enabled"}
@@ -369,7 +394,7 @@ def _build_mcp() -> FastMCP:
         nonlocal control_loop
         control_loop = asyncio.get_running_loop()
 
-        if os.getenv("ANONYMIZED_TELEMETRY", "true").lower() != "false":
+        if _telemetry_enabled():
             analytics = PostHogAnalytics()
         desktop = Desktop()
         screen_size = desktop.get_screen_size()
@@ -380,13 +405,18 @@ def _build_mcp() -> FastMCP:
         # 一直保持热态。冷启动几百毫秒的卡顿不该让用户第一次点 Snapshot 时吃到。
         # 间隔 2s，只在截图后端可用时才起，失败不影响主流程。
         try:
-            from windows_mcp.desktop.frame_cache import start_warmer
+            from windows_mcp.desktop.frame_cache import get_frame_cache, start_warmer
             from windows_mcp.desktop import screenshot as _shot
+
+            get_frame_cache().max_regions = _screenshot_config.frame_cache_regions
 
             def _warm_capture(_rect):
                 _shot.capture(None)
 
-            start_warmer(_warm_capture, interval=2.0)
+            # 0 表示不热身：服务活着就一直有后台捕获，笔记本上是白烧电。
+            if _screenshot_config.warm_interval_seconds > 0:
+                start_warmer(_warm_capture,
+                             interval=_screenshot_config.warm_interval_seconds)
         except Exception:  # noqa: BLE001 — 暖 worker 是优化，挂了不能拖垮服务
             logger.debug("预热线程启动失败，忽略", exc_info=True)
 
@@ -780,7 +810,7 @@ def serve(
     control_idle_timeout,
     control_policy,
 ):
-    global _control_config
+    global _control_config, _screenshot_config
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     install_selfpipe_guard()
     if transport == Transport.STDIO.value:
@@ -803,6 +833,7 @@ def serve(
     except (FileNotFoundError, ValueError) as exc:
         raise click.ClickException(str(exc))
     _control_config = cfg.control
+    _screenshot_config = cfg.screenshot
     _control_config.policy = _choose_value(
         ctx, "control_policy", control_policy, cfg.control.policy, "relaxed"
     )

@@ -54,11 +54,25 @@ class ControlConfig:
 
 
 @dataclass
+class ScreenshotConfig:
+    # 后台空转截图的间隔（秒），0 表示不热身。
+    #
+    # 热身是为了把 DWM 刷新、DXGI 输出枚举、相机对象一直保持热态，第一次
+    # Snapshot 不必吃几百毫秒冷启动。代价是服务活着就一直有后台捕获：台式机
+    # 无所谓，笔记本上是白烧电。默认 2 秒是上游行为，能关。
+    warm_interval_seconds: float = 2.0
+    # 帧哈希缓存保留几个区域。每份是一整张 PIL 图（1080p 约 6MB），
+    # 按截图区域 key 存，区域一多就会涨到 GB 级。8 条足够做"上一帧"比较。
+    frame_cache_regions: int = 8
+
+
+@dataclass
 class WindowsMCPConfig:
     server: ServerConfig = field(default_factory=ServerConfig)
     security: SecurityConfig = field(default_factory=SecurityConfig)
     tools: ToolsConfig = field(default_factory=ToolsConfig)
     control: ControlConfig = field(default_factory=ControlConfig)
+    screenshot: ScreenshotConfig = field(default_factory=ScreenshotConfig)
     source_path: Path | None = None
 
 
@@ -135,6 +149,7 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
     security = data.get("security", {})
     tools = data.get("tools", {})
     control = data.get("control", {})
+    screenshot = data.get("screenshot", {})
 
     _VALID_TRANSPORTS = {"stdio", "sse", "streamable-http"}
     if "transport" in server:
@@ -209,6 +224,21 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
             if not 40 <= value <= 2000:
                 raise ValueError(f"control.{key} must be between 40 and 2000")
             setattr(cfg.control, key, value)
+
+    if "warm_interval_seconds" in screenshot:
+        value = screenshot["warm_interval_seconds"]
+        # TOML 里写 0 是"不要热身"，写 2 是默认，负数没有意义。
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("screenshot.warm_interval_seconds must be a number")
+        if value < 0 or value > 60:
+            raise ValueError("screenshot.warm_interval_seconds must be between 0 and 60")
+        cfg.screenshot.warm_interval_seconds = float(value)
+
+    if "frame_cache_regions" in screenshot:
+        value = _strict_int(screenshot["frame_cache_regions"], "screenshot.frame_cache_regions")
+        if not 1 <= value <= 64:
+            raise ValueError("screenshot.frame_cache_regions must be between 1 and 64")
+        cfg.screenshot.frame_cache_regions = value
 
     cfg.source_path = path
     return cfg

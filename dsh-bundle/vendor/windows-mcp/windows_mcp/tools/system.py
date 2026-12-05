@@ -99,7 +99,7 @@ _MODE_PARAMS = {
     'write': ('path', 'content', 'append', 'overwrite', 'encoding'),
     'copy': ('path', 'destination', 'overwrite'),
     'move': ('path', 'destination', 'overwrite'),
-    'delete': ('path', 'recursive'),
+    'delete': ('path', 'recursive', 'permanent'),
     'list': ('path', 'pattern', 'recursive', 'show_hidden'),
     'search': ('path', 'pattern', 'recursive'),
     'info': ('path', 'show_hidden'),
@@ -130,7 +130,8 @@ def register(mcp, *, get_desktop, get_analytics):
             "move, delete, search, regedit, registry, HKEY, HKCU, HKLM, Windows settings. "
             "Modes are grouped by target — "
             "files: 'read' (offset/limit line range), 'write' (append=True to append), 'copy', 'move', "
-            "'delete' (recursive=True for non-empty dirs), 'list' (pattern filter, show_hidden), "
+            "'delete' (goes to the Recycle Bin; recursive=True for non-empty dirs, permanent=True to "
+            "delete outright and skip the Recycle Bin), 'list' (pattern filter, show_hidden), "
             "'search' (glob pattern), 'info' (size/dates/type); relative file paths resolve from the "
             "user's Desktop folder, use absolute paths elsewhere — "
             "registry: 'reg_get' (returns the value with its type), 'reg_set' (create/update), "
@@ -169,6 +170,7 @@ def register(mcp, *, get_desktop, get_analytics):
         recursive: bool | str = False,
         append: bool | str = False,
         overwrite: bool | str = False,
+        permanent: bool | str = False,
         offset: int | None = None,
         limit: int | None = None,
         encoding: str = 'utf-8',
@@ -191,6 +193,7 @@ def register(mcp, *, get_desktop, get_analytics):
             'content': content,
             'pattern': pattern,
             'recursive': True if _as_bool(recursive, 'recursive') else None,
+            'permanent': True if _as_bool(permanent, 'permanent') else None,
             'append': True if _as_bool(append, 'append') else None,
             'overwrite': True if _as_bool(overwrite, 'overwrite') else None,
             'offset': offset,
@@ -271,7 +274,9 @@ def register(mcp, *, get_desktop, get_analytics):
                 raise ValueError('mode="move" 需要 destination')
             return filesystem.move_path(path, destination, overwrite=overwrite)
         if act == 'delete':
-            return filesystem.delete_path(path, recursive=recursive)
+            return filesystem.delete_path(
+                path, recursive=recursive, permanent=_as_bool(permanent, 'permanent')
+            )
         if act == 'list':
             return filesystem.list_directory(
                 path, pattern=pattern, recursive=recursive, show_hidden=show_hidden

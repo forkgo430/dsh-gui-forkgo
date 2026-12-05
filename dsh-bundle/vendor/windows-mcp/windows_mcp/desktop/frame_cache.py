@@ -17,6 +17,7 @@
 import hashlib
 import threading
 import time
+from collections import OrderedDict
 from typing import Any
 
 from PIL import Image
@@ -39,11 +40,18 @@ def frame_hash(image: Image.Image, grid: int = 64) -> str:
 
 
 class FrameCache:
-    """记住上一次捕获的 (区域键, 帧哈希, 图像)。"""
+    """记住上一次捕获的 (区域键, 帧哈希, 图像)。
 
-    def __init__(self) -> None:
+    容量有上限，按"最近用过"淘汰。原因很实际：每份缓存是一整张 PIL 图
+    （1080p 约 6 MB），而 key 是截图区域的四元组——每换一个窗口、每框一个
+    不同元素，就是一个新 key。无上限时长时间跑会一路涨到 GB 级。
+    对比只发生在"上一帧"和"这一帧"之间，留 8 条足够。
+    """
+
+    def __init__(self, max_regions: int = 8) -> None:
         self._lock = threading.Lock()
-        self._last: dict[Any, tuple[str, Image.Image]] = {}
+        self._max_regions = max(1, int(max_regions))
+        self._last: "OrderedDict[Any, tuple[str, Image.Image]]" = OrderedDict()
 
     @staticmethod
     def _key(capture_rect: Any) -> Any:
@@ -54,6 +62,21 @@ class FrameCache:
                 getattr(capture_rect, "right", None),
                 getattr(capture_rect, "bottom", None))
 
+    @property
+    def max_regions(self) -> int:
+        with self._lock:
+            return self._max_regions
+
+    @max_regions.setter
+    def max_regions(self, value: int) -> None:
+        with self._lock:
+            self._max_regions = max(1, int(value))
+            self._evict_locked()
+
+    def _evict_locked(self) -> None:
+        while len(self._last) > self._max_regions:
+            self._last.popitem(last=False)
+
     def check(self, capture_rect: Any, image: Image.Image) -> tuple[bool, str]:
         """返回 (是否与上一帧相同, 本次哈希)。"""
         key = self._key(capture_rect)
@@ -62,6 +85,8 @@ class FrameCache:
             prev = self._last.get(key)
             same = bool(prev and prev[0] == digest)
             self._last[key] = (digest, image)
+            self._last.move_to_end(key)
+            self._evict_locked()
         return same, digest
 
     def last_digest(self, capture_rect: Any) -> str | None:

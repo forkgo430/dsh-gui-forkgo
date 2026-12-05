@@ -148,6 +148,91 @@ selftest 加了三道检查：免打扰状态接进 `open_consent`、接管框�
 （agent 即将控制桌面 / N 秒后控制 / 是 / 否）、面板标题是中文
 （原来硬编码「AI 正在控制这台电脑」，文案一改就误报）。
 
+### 八、一次代码审计：19 条问题，按危害分开修
+
+做法：拿 PyPI 上 `windows-mcp==0.8.9` 的安装版做基准，逐文件 sha256 比对，
+从 119 个文件里划出真正动过的面 —— 18 个改动、9 个新增，约 9 千行。
+上游 `uia/` 那 1.2 万行没动过，只做静态扫描（ruff 扫 F/E9/B006/B008/B904/S110，
+无 F821、无语法错误，只有 `desktop/service.py:1353` 一个 B006 和几处 F841）。
+完整清单与取舍在 `docs/代码审计-2026-12-05.md`，这里只记改了什么、验到哪一步。
+
+#### 高危四条
+
+**遥测默认是开的，而且关了也不一定关掉。** `__main__.py` 里判据是
+`os.getenv("ANONYMIZED_TELEMETRY", "true").lower() != "false"` —— 只认字符串
+`false`，实测 `0`、`no`、`off`、空串全部仍然上报，而这个变量默认没人设，
+等于默认在报。发的是 tool_name / duration / success，`str(error)` 常带本地路径，
+配置目录里还留一个持久 user id 当设备标识。
+
+改成模块级 `_telemetry_enabled()`：只有 `on` / `1` / `true` / `yes` / `enabled`
+才开，其余（含未设）一律关。`cordis.patch.yml` 的 env 显式写
+`ANONYMIZED_TELEMETRY: 'false'` 传给子进程，不依赖用户环境里碰巧没设。
+
+**子会话密码在命令行上。** `child_session.py` 原来把密码作为 `-Password` 参数
+跟在 pwsh 后面。Windows 上同一用户的任何进程都能枚举别人的命令行（任务管理器、
+`Get-CimInstance Win32_Process`、Sysmon 事件都算），而这个宿主按设计常驻、最长
+8 小时，等于密码在这段时间里一直可读。
+
+改成走标准输入：`host_rdp.ps1` 在没有 `-Password` 时读 stdin 第一行，base64 解
+UTF-8 —— 用 base64 是因为控制台代码页会吃掉中文和特殊符号，实测直接传
+`pässwörd"&|中文 42` 会被改写，base64 过后逐字节一致。Python 侧 `Popen` 之后
+写入、flush、关闭，然后把变量置空。
+
+**`kill_process` 见谁杀谁。** 没有任何护栏：按名字能把同名进程全部杀掉，能杀
+系统进程，能杀自己和宿主（会话直接断），`AccessDenied` 时还提示「用管理员权限跑」
+——把一条错误建议写进了错误信息里。
+
+现在先过 `_protect_reason()`：PID 0/4、自身 pid 与整条父链、以及
+`smss/csrss/wininit/winlogon/services/lsass/lsaiso/svchost/fontdrvhost/内存压缩`
+一律拒绝（故意不含 `explorer` 和 `dwm`）。按名字匹配到多个进程时不再猜，
+返回清单让调用方改用 pid。
+
+**删除不进回收站。** 走的是 `unlink` / `rmdir` / `shutil.rmtree`，删了就是没了。
+改成 `SHFileOperationW` + `FOF_ALLOWUNDO`，默认进回收站；回收站不可用
+（U 盘、网络盘）时报错而不是降级成永久删除，要抹掉得显式 `permanent=true`。
+
+第一版有个自己写出来的 bug：先删再判 `is_dir()`，删完它已经是 `False`，
+目录被说成文件。改成删之前判。
+
+#### 中危六条
+
+- guard 默认关掉一切 `#32770`，白名单是空的 —— 写字板问「是否保存更改」也照关。
+  现在只关命中 `用户账户控制` / `Windows 安全` / `User Account Control` /
+  `未响应` / `Not Responding` 的框，`all_dialogs=true` 才恢复旧行为。被关掉的
+  标题记进状态（最多 20 条），原来关了什么完全查不到。
+- guard 把 `keep_titles` 直接拼进 `%TEMP%` 下的 `run.cmd`。改成参数走
+  `%TEMP%\dsh-guard\guard.json`，cmd 里只剩三个常量路径。实测传
+  `a"b&calc|c>d%TEMP%e` 不会执行任何东西，JSON 里原样保存。
+- `frame_cache` 的 `_last` 没有上限，实测 300 个区域全留着，1080p 每份约 5.9MB。
+  改成 `OrderedDict` + `max_regions`（默认 8，可配 1–64），调小时立刻淘汰。
+- 启动即起 warm worker，每 2 秒截一次全屏，没有开关。改成配置项
+  `screenshot.warm_interval_seconds`（0–60，0 即关闭）。
+- `arm_guard` 成功但 `start_host` 失败时不撤 Run 键，残留成开机启动项。
+  统一走 `_fail()` 出口，四处失败路径都先 `disarm_guard()` 并在消息里说明。
+- `failOnStartupError: true` 配 5 分钟超时，首次装依赖失败就没有第二次。
+  超时提到 10 分钟（`startupTimeoutMs: 600000`），保留 true。
+
+#### 低危
+
+`--python` 从写死的 `3.14` 改成 `>=3.12,<3.15`；`multi_select` 的
+`locs=[]` 可变默认参数改成 `None`；`%TEMP%` 控制文件补了来源判断。
+
+**最重要的一条：selftest 骗得过去。** 它断言的是源码文本，把函数改成空壳照样通过，
+而且 control 的授权状态机根本没有测试。新增 `dsh-bundle/tests/test_control_consent.py`
+（六组：一次授权后不再弹框、免打扰期间能被用户操作打断、租约过期等）与
+`test_hardening.py`（五组：kill 拒绝规则、删除进回收站并数条目、缓存上限、
+遥测解析、guard 参数不进命令行），CI 的 Windows job 加了一步跑它们。
+
+#### 验到哪一步
+
+本机 Win10 19045 实测：密码管道跨编码无损且命令行里搜不到 `-Password`；
+`pid=4`、`pid=自己`、`name="svchost"`（匹配 80 个）三种都按预期拒绝；
+删一个文件加一个目录后回收站条目 50640 → 50642；灌 300 个区域后只剩 8 条；
+遥测 `1/true/yes` 为真、`0/false/no/off/空/未设` 为假；guard 的异常标题没被当命令执行。
+
+**没验的**：这批改动装进真实 dsh 宿主后的行为，只做了逻辑级测试和本机直调。
+另外删除在 U 盘、网络盘上会因回收站不可用而报错，这是设计如此，不是遗漏。
+
 ## 1.3.5
 
 修 `IsolatedSession(setup)` 这条从来没跑通过的路。来源是真实用户反馈：Win10 19045、

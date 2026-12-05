@@ -45,7 +45,10 @@
           })()
         args:
           - '--python'
-          - '3.14'
+          # 写死 3.14 会在两种机器上直接起不来：镜像里没有 3.14 的，和不允许
+          # uv 去下载新版本的。写成区间，uv 会挑本机已有的最高版本；上限留给
+          # 还没验证过的大版本。
+          - '>=3.12,<3.15'
           # 依赖仍由 uvx 从 PyPI 装，但【必须钉版本】。
           #
           # 原来写的是裸 windows-mcp，本机早已缓存了 0.8.9 的解析结果，所以一直没事。
@@ -62,6 +65,14 @@
           PYTHONUTF8: '1'
           PYTHONIOENCODING: 'utf-8'
           UV_NO_PROGRESS: '1'
+          # 关掉上游自带的 PostHog 遥测。
+          #
+          # 上游默认往 us.i.posthog.com 发工具名、耗时、成功失败和异常原文
+          # （异常串里常带本地路径），还在配置目录存一个持久 user id。
+          # 这个插件拿到的是一整台 Windows 桌面，默认不该有对外的隐蔽通道。
+          # 代码侧的默认值也改成了关（见 __main__._telemetry_enabled），
+          # 这里显式写一遍是为了任何人读配置就知道这件事存在。
+          ANONYMIZED_TELEMETRY: 'false'
           # 本地分支只覆盖包本体，不接管依赖。
           #
           # 为什么不用 `--from <本地目录>`：uvx 对本地目录的构建缓存不跟文件 mtime 走，
@@ -86,7 +97,10 @@
               'windows-mcp'
             )
         toolCallTimeoutMs: 120000
-        startupTimeoutMs: 300000
+        # 首次安装要下 Python 和整套依赖（pywin32、comtypes、fastmcp…），
+        # 网络不宽裕时 5 分钟不够。超时后这一行会整体失败，而 reconnect 只管
+        # 运行期断连、不管启动失败 —— 用户看到的是"工具没出来"，重载一次才可能好。
+        startupTimeoutMs: 600000
         failOnStartupError: true
         reconnect:
           enabled: true

@@ -85,6 +85,21 @@
 另外改了 `tools/control_policy.py`：`VirtualDesktop` 用 `action` 选行为而不是 `mode`，
 新增 `MODE_ARGUMENT` 表把它指对，否则 8 个 action 会被整体当成 `direct`。
 
+## 在这份源码树上做的加固
+
+审计（与 PyPI 0.8.9 逐文件 sha256 比对）之后改的六处，都属于「上游这样做会出事」：
+
+| 位置 | 上游行为 | 这里 |
+|---|---|---|
+| `__main__.py` 遥测 | `getenv(..., "true") != "false"` 才关，`0`/`no`/`off`/空串全在报 | 只有 `on`/`1`/`true`/`yes`/`enabled` 才开，不设即关 |
+| `desktop/child_session.py` | 密码作为 `-Password` 参数进命令行，同用户进程可枚举 | 走 stdin（base64 过控制台代码页），参数表里只有占位 |
+| `process/service.py` | `kill` 无护栏，可按名字批量杀，能杀自身与系统进程 | 拒绝名单 + 自身父链 + 多命中返回清单 |
+| `filesystem/service.py` | `unlink`/`rmtree`，删了不可恢复 | `SHFileOperationW` 进回收站，`permanent=True` 才真删 |
+| `desktop/guard_in_session.ps1` | 见 `#32770` 就关，白名单空 | 只关 UAC / Windows 安全 /「未响应」，记录关掉的标题 |
+| `desktop/frame_cache.py` | `_last` 无上限，区域一多就是几百 MB | `OrderedDict` + `max_regions`（默认 8） |
+
+`guard` 的 `keep_titles` 原来直接拼进 `%TEMP%` 下的 `run.cmd`，现在走 JSON 配置文件。
+
 ## 边界（别误解这个工具）
 
 Windows 虚拟桌面**只隔离窗口，不隔离输入**。切过去以后：

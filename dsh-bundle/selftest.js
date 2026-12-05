@@ -137,6 +137,7 @@ if (!existsSync(patchPath)) {
     ['serverName: gui', 'serverName = gui（工具前缀 mcp__gui__*）'],
     ['- id: gui-skill-filesystem', '技能扫描根用独立行 ID'],
     ['- id: tool-skill', '启用了 tool-skill'],
+    ["ANONYMIZED_TELEMETRY: 'false'", '透传给子进程的 env 里显式关掉遥测'],
   ]) {
     if (patch.includes(needle)) ok(label);
     else bad(`patch 里缺：${label}`);
@@ -189,6 +190,23 @@ if (!existsSync(patchPath)) {
     }
   } else if (fromLine) {
     bad(`--from 没钉版本（${fromLine}）：干净机器会拉最新版，行为和这里不同`);
+  }
+
+  // --python 曾经写死 3.14。上游 windows-mcp 只要求 3.12+，钉死在 3.14 等于
+  // 逼用户装一个还没进系统包管理器的解释器；改成区间后 3.12 / 3.13 也能跑。
+  // YAML 里是列表项，值在下一行，中间可能夹注释 —— 所以跳着找。
+  const pyLine =
+    patch
+      .match(/-\s*['"]--python['"][^\n]*\n(?:[^\n]*\n){0,4}?\s*-\s*['"]([^'"\n]+)['"]/)?.[1]
+      ?.trim() ?? '';
+  if (/^>=?\d+(\.\d+)?\s*,\s*<\d/.test(pyLine)) {
+    ok(`--python 是区间：${pyLine}`);
+  } else if (/^\d+\.\d+$/.test(pyLine)) {
+    bad(`--python 写死了单一版本（${pyLine}），用户没装这个版本就装不上`);
+  } else if (pyLine) {
+    note(`--python 形式不常见，确认一下：${pyLine}`);
+  } else {
+    bad('patch 里找不到 --python 的值');
   }
 
   // PYTHONPATH 是本地分支的挂载点。它由 !!js 从本包位置反解出来
@@ -537,6 +555,51 @@ async function checkConnect() {
         } else {
           ok('接管框文案是系统确认框写法');
         }
+      }
+
+      // 审计加固的四条：只看源码里在不在，够拦住"改回上游行为"这种回退。
+      // 真正的行为验证在 tests/ 下两个脚本里（CI 会跑）。
+      const read = (...parts) => {
+        const f = join(pythonPath, ...parts);
+        return existsSync(f) ? readFileSync(f, 'utf8') : '';
+      };
+
+      const procSrc = read('windows_mcp', 'process', 'service.py');
+      if (procSrc.includes('_PROTECTED_STEMS') && procSrc.includes('_protect_reason(p, psutil)')) {
+        ok('终止进程有拒绝名单（关键进程 / 自身 / 父链）');
+      } else {
+        bad('process/service.py 丢了 _PROTECTED_STEMS，kill 又变成见谁杀谁');
+      }
+      if (procSrc.includes('matches {len(matches)} processes; nothing was killed')) {
+        ok('按名字多命中时不自作主张全杀');
+      } else {
+        bad('process/service.py 的 kill 又会批量杀同名进程');
+      }
+
+      const fsSrc = read('windows_mcp', 'filesystem', 'service.py');
+      if (fsSrc.includes('SHFileOperationW') && fsSrc.includes('_FOF_ALLOWUNDO')) {
+        ok('删除默认进回收站，permanent=True 才真删');
+      } else {
+        bad('filesystem/service.py 的 delete 又变成直接抹掉，没有回收站');
+      }
+
+      const childSrc = read('windows_mcp', 'desktop', 'child_session.py');
+      if (childSrc.includes('proc.stdin.write(secret)') && !childSrc.includes('"-Password", cred.password')) {
+        ok('子会话密码走管道，不进命令行');
+      } else {
+        bad('child_session.py 又把密码拼进命令行');
+      }
+      if (childSrc.includes('shutil.rmtree(_guard_dir()')) {
+        ok('撤 guard 时删掉临时目录，不留可被替换的执行脚本');
+      } else {
+        bad('disarm_guard 不删 %TEMP%\\dsh-guard，Run 键撤了脚本还躺着');
+      }
+
+      const entrySrc = read('windows_mcp', '__main__.py');
+      if (entrySrc.includes('_telemetry_enabled()') && entrySrc.includes('"yes", "enabled"')) {
+        ok('遥测默认关闭，只有显式 yes/true/1 才开');
+      } else {
+        bad('__main__.py 的遥测判据回退成"不等于 false 就开"');
       }
     }
   } catch (e) {

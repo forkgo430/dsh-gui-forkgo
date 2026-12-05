@@ -186,8 +186,9 @@ Clipboard                                 →  Input 的 clipboard_get / clipboa
 
 ### 会话内守护（guard）
 
-子会话里跑着一个守护进程，负责关掉 `#32770` 对话框，UAC、报错框、安装确认框
-这些会卡住自动化的东西。
+子会话里跑着一个守护进程，负责关掉会卡住自动化的系统对话框：UAC、Windows 安全、
+「未响应」。别的对话框不碰 —— 早先的版本见 `#32770` 就关，写字板问「是否保存更改」
+这种也会被点掉，用户没保存的东西就没了。要看旧行为用 `all_dialogs=true`。
 
 为什么必须它来做：父会话看不见也碰不到子会话的窗口。Windows 按 session
 隔离窗口站，实测父会话枚举到的子会话顶层窗口数是 0（自己的能看到 300 多个）。
@@ -197,20 +198,28 @@ Clipboard                                 →  Input 的 clipboard_get / clipboa
 子会话里执行它。HKCU 是各会话共享的同一份注册表。豆包往 explorer 注入
 `pip_remote.dll` 达到同样目的，那需要编译器，这台机器没有。
 
-`start` 默认自动挂载，`stop` 自动撤下。看状态：
+守护的参数走一个 JSON 文件（`%TEMP%\dsh-guard\guard.json`），不拼进命令行：
+`keep_titles` 是调用方给的任意字符串，拼进 `run.cmd` 会被 `&`、`|`、`>` 拆开。
+`start` 默认自动挂载，`stop` 自动撤下，撤的时候连这个临时目录一起删。
+
+看状态：
 
 ```json
 "guard": {
   "running": true, "session": 6, "console_session": 1,
-  "closed_total": 1, "beat_age_seconds": 0.3, "close_dialogs": true
+  "closed_total": 1, "beat_age_seconds": 0.3,
+  "close_dialogs": true, "all_dialogs": false,
+  "closed_titles": ["用户账户控制"]
 }
 ```
 
 `running` 是心跳判定的，不是"文件存在"，心跳超过 8 秒没刷新就算停了。
+`closed_titles` 留最近 20 条，被关掉的是什么框查得到。
 
 单独控制：`IsolatedSession(action="guard", enable=false)` 撤下，
 `enable=true, close_dialogs=false` 只挂载不关窗，
-`keep_titles="PowerToys;记事本"` 保留这些标题不关。
+`keep_titles="PowerToys;记事本"` 保留这些标题不关，
+`all_dialogs=true` 恢复"见到 #32770 就关"的旧行为。
 
 三点已知约束，先说在前面：
 
@@ -255,9 +264,25 @@ flowchart LR
 
 bundle 里没有可执行代码，只有配置和资产。实际执行的是 `uvx` 拉起的 `windows-mcp` 子进程。
 
-## 边界
+## 文件与进程操作的护栏
 
-虚拟桌面不隔离输入。 切换之后鼠标键盘仍然共享，被切走的桌面里进程照常运行、
+这两类操作改起来不可逆，各有一套拒绝规则。
+
+`System(mode="delete")` 默认走回收站。 调 `SHFileOperationW`、带 `FOF_ALLOWUNDO`，
+删完能在回收站里还原（实测：删一个文件 + 一个目录，回收站条目数 +2）。
+回收站不可用时（U 盘、网络盘、部分容器）直接报错，不会悄悄降级成永久删除；
+确实要抹掉就写 `permanent=true`。
+
+`Programs(mode="kill")` 先过拒绝名单，不看参数长什么样：
+
+| 拒绝对象 | 理由 |
+|---|---|
+| PID 0 / 4 与 `smss` `csrss` `wininit` `winlogon` `services` `lsass` `lsaiso` `svchost` `fontdrvhost` `Memory Compression` | 系统核心，杀掉就是蓝屏或掉登录 |
+| 自己的 pid、以及自己的整条父进程链 | 杀掉等于把正在跑的会话掐断，用户只看到工具失联 |
+| 按名字匹配到多个进程 | 不猜，返回清单（PID + 名字）让调用方改用 pid |
+
+名单里故意不含 `explorer` 和 `dwm`：explorer 崩了系统会自动拉起，dwm 崩了会黑屏几秒，
+都不至于停机，而「重启资源管理器」是常见需求。 切换之后鼠标键盘仍然共享，被切走的桌面里进程照常运行、
 照常出声。要真正隔离得用 `IsolatedSession` 那套子会话。
 
 Windows 10 19045 上实测到三条限制，工具会直接拒绝，不返回假成功：
@@ -377,7 +402,7 @@ Console API 都是 Windows 专有，换平台没有可迁移的路径。
 |---|---|
 | 执行任意 PowerShell 命令，不受 DSH 文件沙箱限制 | `System(mode="shell")` |
 | 读写注册表，包括 `HKCU\...\CurrentVersion\Run` 自启项 | `System` 注册表模式 |
-| 结束进程 | `Programs(mode="kill")` |
+| 结束进程 | `Programs(mode="kill")`，受拒绝名单与多命中拦截 |
 | 读写系统剪贴板 | `Input` 的 `clipboard_get` / `clipboard_set` |
 | 屏幕画面进入对话上下文 | `Screen` |
 | 接管真实鼠标键盘 | `Input` 等 `direct` 动作 |
@@ -410,11 +435,16 @@ MIT 声明（Copyright (c) 2025 JEOMON GEORGE），两个文件都在发布包�
 
 ## 隐私
 
-- 屏幕内容不出本机：没有遥测、没有崩溃上报、没有使用统计
+- 屏幕内容不出本机：没有崩溃上报、没有使用统计
+- 遥测默认关闭。 上游 0.8.9 的判据是「环境变量不等于字符串 false 就开」，`0`、`no`、
+  `off`、空串都算开，而这个变量默认没人设。现在反过来：`ANONYMIZED_TELEMETRY` 只有写成
+  `on` / `1` / `true` / `yes` / `enabled` 才开，不设就是关；`cordis.patch.yml` 还显式传了
+  `'false'`。打开时发的是工具名、耗时、成功与否，`error` 字段里可能带本地路径
 - 唯一的出站行为是 `uvx` 首次启动时从 PyPI 拉依赖
 - 截图落在 DSH 会话目录下（`.dsh-pilot/` 或你指定的 `save_path`）。敏感窗口不要截
 - `IsolatedSession` 存的密码留在本机凭据管理器里，用当前账户的 DPAPI 加密，
-  不经过网络，也不写进任何配置文件
+  不经过网络，也不写进任何配置文件。建子会话时密码走标准输入，不出现在任何一个
+  进程的命令行里
 
 ## 已知限制
 

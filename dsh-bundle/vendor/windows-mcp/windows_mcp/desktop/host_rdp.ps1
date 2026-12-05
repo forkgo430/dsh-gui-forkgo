@@ -39,6 +39,8 @@
 # -Visible:$false 还能退回旧行为。
 
 param(
+    # 留空表示从 stdin 读（base64 一行）。传明文只用于手工排查，
+    # 正常调用一律走管道：命令行在 Windows 上是同用户进程可见的。
     [string]$Password = "",
     [string]$ReadyFile = "",
     [string]$StopFile = "",
@@ -64,6 +66,28 @@ param(
 # 宽容解析，认不出的一律当 child —— 这是默认且唯一验证能跑的那条。
 $Mode = $SessionMode.Trim().ToLower()
 if ($Mode -ne 'shadow') { $Mode = 'child' }
+
+# 密码优先从 stdin 读，读不到才用参数。
+#
+# 为什么不直接用 -Password 参数：Windows 上同一用户的任何进程都能读到别人的
+# 命令行（任务管理器、Get-CimInstance Win32_Process、Sysmon 的进程创建事件、
+# 各种终端审计工具都算）。这个宿主按设计常驻，最长 8 小时，密码放在命令行里
+# 就等于那段时间一直敞开给人看。
+#
+# 走管道时传 base64 而不是明文：管道两端编码不一定一致（父进程 UTF-8、
+# pwsh 的控制台编码可能是 GBK），base64 是纯 ASCII，怎么转都不会错。
+if (-not $Password) {
+    try {
+        $line = [Console]::In.ReadLine()
+        if ($line -and $line.Trim()) {
+            $Password = [Text.Encoding]::UTF8.GetString(
+                [Convert]::FromBase64String($line.Trim()))
+        }
+    }
+    catch {
+        Write-Host "读取 stdin 密码失败: $($_.Exception.Message)"
+    }
+}
 
 # 宽容解析：true/1/yes/on → 可见；其余（含空串）→ 不可见。
 # 空串按不可见处理，因为那多半是调用方拼参数时漏了值，看得见比看不见更该显式要求。

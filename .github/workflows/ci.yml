@@ -99,6 +99,14 @@ jobs:
         # 注意：CI 上没有本地分支的 PYTHONPATH，所以 VirtualDesktop 与中文文案
         # 两项会跳过（selftest 里按 pythonPath 是否存在决定是否检查）。
 
+      - name: 行为测试（授权状态机 + 审计加固）
+        run: |
+          uv run --python 3.14 --with "windows-mcp==0.8.9" --with pillow --with psutil python dsh-bundle/tests/test_control_consent.py
+          uv run --python 3.14 --with "windows-mcp==0.8.9" --with pillow --with psutil python dsh-bundle/tests/test_hardening.py
+        # selftest 断言的是源码文本，骗得过去；这两个脚本真调函数。
+        # 覆盖：一次授权后不再弹框、kill 的拒绝规则、删除进回收站、
+        # 帧缓存上限、遥测开关解析、guard 参数不进命令行。
+
   # 文档门禁：README 里提到的工具数、能不能装，别写漂。
   docs:
     runs-on: ubuntu-latest

@@ -25,8 +25,10 @@
 """
 from __future__ import annotations
 
+import base64
 import ctypes
 import ctypes.wintypes as wt
+import json
 import os
 import shutil
 import subprocess
@@ -756,11 +758,17 @@ GUARD_STALE_SECONDS = 8.0
 
 
 def _guard_paths() -> tuple[str, str]:
-    """(脚本路径, 状态文件路径)"""
+    """(脚本路径, 状态文件路径)。状态文件放在 guard 自己的工作目录里，
+    撤掉 guard 时跟着目录一起消失。"""
     here = os.path.dirname(os.path.abspath(__file__))
     script = os.path.join(here, "guard_in_session.ps1")
+    return script, os.path.join(_guard_dir(), GUARD_STATE_NAME)
+
+
+def _guard_dir() -> str:
+    """guard 的工作目录：包装脚本、参数文件、状态文件都放这里。"""
     tmpdir = os.environ.get("TEMP") or os.path.expanduser("~")
-    return script, os.path.join(tmpdir, GUARD_STATE_NAME)
+    return os.path.join(tmpdir, "dsh-guard")
 
 
 def _guard_cmd_path() -> str:
@@ -771,24 +779,47 @@ def _guard_cmd_path() -> str:
     用 .cmd 包一层最稳 —— 实测直接写 pwsh 命令行那次子会话里什么都没启动，
     换成 .cmd 之后同样的脚本就能起来。
     """
-    tmpdir = os.environ.get("TEMP") or os.path.expanduser("~")
-    d = os.path.join(tmpdir, "dsh-guard")
-    return os.path.join(d, "run.cmd")
+    return os.path.join(_guard_dir(), "run.cmd")
+
+
+def _guard_config_path() -> str:
+    return os.path.join(_guard_dir(), "guard.json")
 
 
 def _guard_command(script: str, state: str, close_dialogs: bool,
-                   interval_ms: int = 1500, keep_titles: str = "") -> str:
-    """生成 .cmd 包装文件的内容，返回它的路径；失败返回空串。
+                   interval_ms: int = 1500, keep_titles: str = "",
+                   all_dialogs: bool = False) -> str:
+    """写参数文件和 .cmd 包装，返回 .cmd 路径；失败返回空串。
 
-    Run 键存的值是 ``"<这个 cmd 的路径>"``。脚本参数全部写死在 cmd 里，
-    Run 键那一侧只负责"启动它"。
+    参数一律走 JSON 文件，不进命令行。原来 keep_titles 是直接拼进 cmd 的，
+    标题里带一个引号或者 `&` 就能把命令行结构改掉（`&` 后的东西会被 cmd
+    当新命令执行）。JSON 这一层没有可被解释的字符。
+
+    Run 键存的值是 ``"<这个 cmd 的路径>"``，cmd 里只有 pwsh 路径、脚本路径
+    和一个 -Config 指向的常量路径。
     """
     pwsh = shutil.which("pwsh") or shutil.which("powershell")
     if not pwsh:
         return ""
     cmd_path = _guard_cmd_path()
     try:
-        os.makedirs(os.path.dirname(cmd_path), exist_ok=True)
+        os.makedirs(_guard_dir(), exist_ok=True)
+    except OSError:
+        return ""
+
+    keep = [t.strip() for t in keep_titles.replace(";", ",").split(",") if t.strip()] \
+        if keep_titles else []
+    config = {
+        "state_file": state,
+        "interval_ms": int(interval_ms),
+        "close_dialogs": bool(close_dialogs),
+        "all_dialogs": bool(all_dialogs),
+        "keep_titles": keep,
+        "max_seconds": 28800,
+    }
+    try:
+        with open(_guard_config_path(), "w", encoding="utf-8") as f:
+            json.dump(config, f, ensure_ascii=False)
     except OSError:
         return ""
 
@@ -796,12 +827,8 @@ def _guard_command(script: str, state: str, close_dialogs: bool,
         f'"{pwsh}"', "-NoProfile", "-ExecutionPolicy", "Bypass",
         "-WindowStyle", "Hidden",
         "-File", f'"{script}"',
-        "-StateFile", f'"{state}"',
-        "-IntervalMs", str(int(interval_ms)),
-        "-CloseDialogs", ("true" if close_dialogs else "false"),
+        "-Config", f'"{_guard_config_path()}"',
     ]
-    if keep_titles:
-        parts += ["-KeepTitles", f'"{keep_titles}"']
 
     body = "@echo off\r\n" + " ".join(parts) + "\r\n"
     try:
@@ -818,7 +845,7 @@ def _guard_command(script: str, state: str, close_dialogs: bool,
 
 
 def arm_guard(close_dialogs: bool = True, interval_ms: int = 1500,
-              keep_titles: str = "") -> tuple[bool, str]:
+              keep_titles: str = "", all_dialogs: bool = False) -> tuple[bool, str]:
     """在建会话之前把 guard 挂到 HKCU 的 Run 键上。
 
     必须在 start_host 之前调用 —— 子会话登录时才会读 Run 键，登录完了再设就没用了。
@@ -827,9 +854,10 @@ def arm_guard(close_dialogs: bool = True, interval_ms: int = 1500,
     if not os.path.isfile(script):
         return False, f"guard 脚本缺失: {script}"
 
-    cmd_path = _guard_command(script, state, close_dialogs, interval_ms, keep_titles)
+    cmd_path = _guard_command(script, state, close_dialogs, interval_ms,
+                              keep_titles, all_dialogs)
     if not cmd_path:
-        return False, "找不到 pwsh，guard 无法挂载"
+        return False, "找不到 pwsh 或写不了参数文件，guard 无法挂载"
 
     try:
         import winreg
@@ -848,17 +876,29 @@ def arm_guard(close_dialogs: bool = True, interval_ms: int = 1500,
 
 
 def disarm_guard() -> bool:
-    """把 guard 从 Run 键撤掉。返回是否真的删除了一个值。"""
+    """把 guard 从 Run 键撤掉，连带删掉它的工作目录。
+
+    目录必须删：里面的 run.cmd 是 Run 键曾经指向的东西，留着等于在 %TEMP%
+    里放了一个"下次登录会执行"的脚本，而 %TEMP% 谁能写谁的，就不是我们能
+    决定的。参数文件里有会话状态路径，同样没必要留着。
+    """
+    removed = False
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, GUARD_RUN_KEY, 0,
                             winreg.KEY_SET_VALUE) as key:
             winreg.DeleteValue(key, GUARD_RUN_VALUE)
-            return True
+            removed = True
     except FileNotFoundError:
-        return False
+        pass
     except OSError:
-        return False
+        pass
+
+    try:
+        shutil.rmtree(_guard_dir(), ignore_errors=True)
+    except OSError:
+        pass
+    return removed
 
 
 def guard_armed() -> bool:
@@ -881,7 +921,6 @@ def guard_status() -> dict:
         result.update({"running": False, "reason": "状态文件还没生成（子会话可能刚起，或 Run 键没生效）"})
         return result
     try:
-        import json
         with open(state, "r", encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError) as e:
@@ -893,7 +932,10 @@ def guard_status() -> dict:
         "session": data.get("session"),
         "console_session": data.get("console_session"),
         "close_dialogs": data.get("close_dialogs"),
+        "all_dialogs": data.get("all_dialogs"),
         "closed_total": data.get("closed_total", 0),
+        # 关了什么框必须能查：父会话看不见子会话的窗口，这个列表是唯一证据。
+        "closed_titles": data.get("closed_titles") or [],
         "started": data.get("started"),
         "beat_at": data.get("now"),
     })
@@ -1035,15 +1077,28 @@ def start_host(width: int = 1280, height: int = 720,
             # 把这个事实带回去，别让调用方以为 guard 在跑。
             guard_msg = f"guard 未挂载（{guard_msg}），子会话仍会创建"
 
+    def _fail(message: str, extra=None):
+        """建会话失败的统一出口：把已经挂上的 guard 撤掉再返回。
+
+        原来几条失败路径都是直接 return，Run 键留着。用户机器上于是多一个
+        开机启动项：下次任何非 console 会话登录都会起一个守护进程，
+        在用户不知情的情况下关掉那边的对话框。
+        """
+        if guard and guard_armed():
+            if disarm_guard():
+                message += "；guard 已从 Run 键撤下"
+            else:
+                message += "；guard 撤下失败，请检查 HKCU\\...\\Run 里的 DshGuiGuard"
+        return False, message, extra
+
     # 找 pwsh；没有就退回 powershell.exe
     pwsh = shutil.which("pwsh") or shutil.which("powershell")
     if not pwsh:
-        return False, "找不到 PowerShell", None
+        return _fail("找不到 PowerShell")
 
     cmd = [
         pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass",
         "-File", script,
-        "-Password", cred.password,
         "-ReadyFile", ready_file,
         "-StopFile", stop_file,
         "-Width", str(width), "-Height", str(height),
@@ -1062,6 +1117,17 @@ def start_host(width: int = 1280, height: int = 720,
     if top >= 0:
         cmd += ["-Top", str(int(top))]
 
+    # 密码不进命令行，走 stdin。
+    #
+    # 原来的做法是在参数表里写 -Password 再跟上密码值本身。Windows 上同一用户的
+    # 任何进程都能枚举别人的命令行（任务管理器、Get-CimInstance Win32_Process、
+    # Sysmon 的事件、终端审计工具都算），而这个宿主按设计常驻（最长 8 小时），
+    # 等于密码在那段时间里一直可读。
+    #
+    # 现在开一条 stdin 管道，写一行 base64(UTF-8 密码) 就关掉。base64 是纯 ASCII，
+    # 跨 pwsh 的控制台编码不会出错；明文只在两边的内存里出现。
+    secret = base64.b64encode(cred.password.encode("utf-8")) + b"\n"
+
     creationflags = 0
     if os.name == "nt":
         # 隐藏控制台窗口。注意这跟预览窗无关：CREATE_NO_WINDOW 只压控制台，
@@ -1071,13 +1137,24 @@ def start_host(width: int = 1280, height: int = 720,
     try:
         proc = subprocess.Popen(
             cmd,
+            stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
             creationflags=creationflags,
         )
     except OSError as e:
-        return False, f"启动宿主失败: {e}", None
+        return _fail(f"启动宿主失败: {e}")
+
+    # 写完立刻关管道：脚本读第一行就够，早关早减少一个可被别的进程继承的句柄。
+    try:
+        if proc.stdin is not None:
+            proc.stdin.write(secret)
+            proc.stdin.flush()
+            proc.stdin.close()
+    except (BrokenPipeError, OSError) as e:
+        return _fail(f"写密码到宿主失败: {e}")
+    finally:
+        secret = b""
 
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -1097,10 +1174,10 @@ def start_host(width: int = 1280, height: int = 720,
                     "guard_note": guard_msg,
                 }
         if proc.poll() is not None:
-            return False, f"宿主进程已退出（码 {proc.returncode}）", None
+            return _fail(f"宿主进程已退出（码 {proc.returncode}）")
         time.sleep(0.4)
 
-    return False, f"等 {timeout:.0f} 秒仍未登录成功", {"host_pid": proc.pid}
+    return _fail(f"等 {timeout:.0f} 秒仍未登录成功", {"host_pid": proc.pid})
 
 
 def logoff_session(session_id: int, wait_logon: bool = False) -> tuple[bool, int]:

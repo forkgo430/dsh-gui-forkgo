@@ -1350,7 +1350,8 @@ class Desktop:
         uia.SendKeys(sendkeys_str, interval=0.01)
         owner.record_step_current()
 
-    def multi_select(self, press_ctrl: bool | str = False, locs: list[tuple[int, int]] = []):
+    def multi_select(self, press_ctrl: bool | str = False, locs: list[tuple[int, int]] | None = None):
+        locs = locs or []
         owner = get_controller()
         owner.checkpoint_current()
         press_ctrl = press_ctrl is True or (
