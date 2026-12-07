@@ -27,11 +27,11 @@ npm i dsh-gui-forkgo
 plugin_manager install_bundle，target 指到 dsh-bundle/ 的绝对路径
 
 # ③ GitHub Release 的 tgz
-npm i https://github.com/forkgo430/dsh-gui-forkgo/releases/download/v1.3.5/dsh-gui-forkgo-1.3.5.tgz
+npm i https://github.com/forkgo430/dsh-gui-forkgo/releases/download/v1.3.6/dsh-gui-forkgo-1.3.6.tgz
 ```
 
-三个渠道的版本号都是 1.3.5，内容一致。npm 上目前还是 1.3.1，1.3.5 待发；
-本地目录装的永远是最新改过的代码，开发用这个。
+三个渠道的版本号都是 1.3.6，内容一致。npm 的 `latest` 也会在几分钟内翻到 1.3.6，
+那之前查到的是旧值；本地目录装的永远是最新改过的代码，开发用这个。
 
 也可以从插件市场装（进 Discover 搜 `dsh-gui-forkgo`，或直接加这个索引源）：
 

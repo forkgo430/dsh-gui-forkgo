@@ -2,9 +2,13 @@
 
 本项目的版本沿革。包名轨迹：`@local/windows-mcp` → `@local/gui` → `dsh-gui-forkgo`。
 
-## 未发布
+## 1.3.6
 
-商店审核（PR #266，reviewer zhu1090093659 对 1.3.1 提的三条阻塞项）和 CI 连续失败的修复。
+2026-12-07。这一版是一次代码审计（19 条问题）的落地，加上商店审核三条阻塞项的收口
+和 CI 门禁的补强。没有新功能，全部是「出问题时不至于太难看」的改动。
+
+审计的完整清单、每条怎么改的、验到哪一步，在 `docs/代码审计-2026-12-05.md`。
+这里按版本记改了什么。
 
 ### 一、`cordis.patch.yml` 不再整行覆盖宿主的 skill-filesystem
 
@@ -76,7 +80,7 @@ connect（windows，跑 selftest 连 MCP）和 docs 两个 job 一直是绿的�
 改成断言 `'- id: gui-skill-filesystem'`，并新增一条硬检查——patch 里出现
 `^- id: skill-filesystem$` 直接 fail，防止以后又写回整行覆盖。
 
-### 五、还有一件事没结论
+### 五、包名里的 fork 字样（这条留给后面定）
 
 仓库本身不是 fork：GitHub API 的 `fork` 字段是 `false`，没有 parent/source，
 2026-11-20 建的独立仓库。但代码核心来自开源的
