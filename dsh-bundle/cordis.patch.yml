@@ -98,10 +98,18 @@
             )
         toolCallTimeoutMs: 120000
         # 首次安装要下 Python 和整套依赖（pywin32、comtypes、fastmcp…），
-        # 网络不宽裕时 5 分钟不够。超时后这一行会整体失败，而 reconnect 只管
-        # 运行期断连、不管启动失败 —— 用户看到的是"工具没出来"，重载一次才可能好。
+        # 网络不宽裕时 5 分钟不够，给到 10 分钟。
         startupTimeoutMs: 600000
-        failOnStartupError: true
+        # false：缺 uvx 时不把整行标成失败。
+        #
+        # 之前是 true，理由是「宁可显示红色错误，也不要静默降级成零工具插件」。
+        # 审核（PR #266）要求改成 false：插件行的启动失败会被渲染成宿主级错误，
+        # 一个可选组件的依赖缺失不该让用户以为整个宿主坏了。
+        #
+        # 代价是缺依赖时不再有红色提示。补偿写在这些地方：locale 的商店描述、
+        # README「运行要求与权限」、docs/DETAIL.md「运行要求」，三处都写明
+        # 必须装 uv/uvx、首次启动要拉 Python 与依赖；工具列表为空时按这几段排查。
+        failOnStartupError: false
         reconnect:
           enabled: true
           maxAttempts: 5
@@ -134,10 +142,17 @@
                 'skills'
               )
 
-# tool-skill 只用来把技能系统启用（web 模板里默认 disabled），不写 config。
-# 它没有配置项会被顶掉，覆盖这一行的效果就是把默认配置重新打开一次；
-# 和多面手写的是同一行、同样的内容，两边都装也不产生差别。
-# 留在这里而不是改独立 ID：tool-skill 是单例消费方，起两个实例会重复登记同一批工具。
-- id: tool-skill
-  name: '@deepseek-ai/dsh-tool-skill'
+# tool-skill 不在这里声明。
+#
+# 它原来以 `- id: tool-skill` 出现，意图是在 web 模板默认 disabled 时把技能系统打开。
+# 但按 cordis 的分层语义，这行是「覆盖宿主同名行」而不是新增 —— 审核（PR #266）
+# 要求组件不得覆盖宿主的 tool-skill 与 skill-filesystem，社区里已有插件声明这两行，
+# 谁后加载谁整行赢，另一方的配置会静默消失。
+#
+# 现在交给宿主：dsh 0.2.3 的 web/base preset 自带 tool-skill（本地
+# ~/.dsh/profiles/desktop/cordis.patch.yml 里就有这一行），本包只负责
+# 用上面的独立实例登记自己的技能目录，然后由宿主的加载器消费。
+#
+# 为什么不起第二个实例替代：tool-skill 是单例消费方，两个实例会把同一批工具
+# 重复登记进目录，模型侧看到的是重复条目。
 

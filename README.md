@@ -27,10 +27,10 @@ npm i dsh-gui-forkgo
 plugin_manager install_bundle，target 指到 dsh-bundle/ 的绝对路径
 
 # ③ GitHub Release 的 tgz
-npm i https://github.com/forkgo430/dsh-gui-forkgo/releases/download/v1.3.6/dsh-gui-forkgo-1.3.6.tgz
+npm i https://github.com/forkgo430/dsh-gui-forkgo/releases/download/v1.3.7/dsh-gui-forkgo-1.3.7.tgz
 ```
 
-三个渠道的版本号都是 1.3.6，内容一致。npm 的 `latest` 也会在几分钟内翻到 1.3.6，
+三个渠道的版本号都是 1.3.7，内容一致。npm 的 `latest` 也会在几分钟内翻到 1.3.7，
 那之前查到的是旧值；本地目录装的永远是最新改过的代码，开发用这个。
 
 也可以从插件市场装（进 Discover 搜 `dsh-gui-forkgo`，或直接加这个索引源）：
@@ -390,11 +390,14 @@ Get-ChildItem dsh-bundle\vendor\windows-mcp -Recurse -Directory -Filter __pycach
 在 macOS 或 Linux 上 `npm install` 会直接被拦下。UI Automation、虚拟桌面、
 Console API 都是 Windows 专有，换平台没有可迁移的路径。
 
-**依赖**：`uv` / `uvx`。windows-mcp 本体、Python 3.14 和 pywin32、comtypes、dxcam
-全部由它拉取。没装的话首次启动报错，装法是 `winget install --id=astral-sh.uv -e`。
+**依赖**：`uv` / `uvx`。windows-mcp 本体、Python（`>=3.12,<3.15`）和 pywin32、
+comtypes、dxcam 全部由它拉取。没装的话首次启动报错，装法是
+`winget install --id=astral-sh.uv -e`。
 
-**启动失败策略**：`failOnStartupError: true`。缺 uv 时插件行显示一条明确的失败，
-而不是静默变成「零工具」。
+**启动失败策略**：`failOnStartupError: false`。缺 uv 时插件行不会整行标红，
+工具列表是空的 —— 一个可选组件的依赖缺失不该让用户以为整个宿主坏了。
+排查顺序：先看插件页有没有 `mcp__gui__*`，没有就跑一次
+`uvx --python 3.12 --from windows-mcp==0.8.9 windows-mcp --help` 看是缺 uv 还是网络。
 
 **它拥有的权限**（工具能力决定的，不是可选项）：
 

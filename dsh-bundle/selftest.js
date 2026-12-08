@@ -136,7 +136,6 @@ if (!existsSync(patchPath)) {
     ["name: '@deepseek-ai/dsh-mcp-client'", '挂了官方 MCP 客户端'],
     ['serverName: gui', 'serverName = gui（工具前缀 mcp__gui__*）'],
     ['- id: gui-skill-filesystem', '技能扫描根用独立行 ID'],
-    ['- id: tool-skill', '启用了 tool-skill'],
     ["ANONYMIZED_TELEMETRY: 'false'", '透传给子进程的 env 里显式关掉遥测'],
   ]) {
     if (patch.includes(needle)) ok(label);
@@ -155,9 +154,28 @@ if (!existsSync(patchPath)) {
     ok('没有覆盖宿主 skill-filesystem 行');
   }
 
+  // tool-skill 同理。它以前是 `- id: tool-skill` 的无 config 覆盖行，看着无害
+  // （覆盖成同样的内容），但审核口径是组件不得覆盖宿主这两行 —— 谁后加载谁整行赢，
+  // 社区里其它插件写的 config 会被顶掉。技能系统由宿主 preset 提供。
+  if (/^- id: tool-skill\s*$/m.test(patch)) {
+    bad('patch 又覆盖了宿主的 tool-skill 行，审核要求组件不得覆盖它');
+  } else {
+    ok('没有覆盖宿主 tool-skill 行');
+  }
+
   // 发布后相对路径必然是错的
   if (/args:\s*\n\s*-\s*['"]?\.\.?\//.test(patch)) bad('patch 的 args 里出现了相对路径');
   else ok('args 里没有相对路径');
+
+  // failOnStartupError 必须是 false（审核 PR #266）。
+  // true 会把「可选组件的依赖没装」渲染成宿主级启动失败，用户以为整个客户端坏了。
+  if (/^\s*failOnStartupError:\s*true\s*$/m.test(patch)) {
+    bad('failOnStartupError 又变回 true，缺 uvx 时会让插件行整行失败');
+  } else if (/^\s*failOnStartupError:\s*false\s*$/m.test(patch)) {
+    ok('failOnStartupError = false（依赖缺失不冒泡成宿主错误）');
+  } else {
+    bad('patch 里找不到 failOnStartupError: false');
+  }
 
   // command 也不能写死绝对路径。
   //

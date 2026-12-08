@@ -2,6 +2,54 @@
 
 本项目的版本沿革。包名轨迹：`@local/windows-mcp` → `@local/gui` → `dsh-gui-forkgo`。
 
+## 1.3.7
+
+2026-12-08。按商店审核（PR #266，reviewer zhu1090093659）的三条阻塞项改的，只动了
+配置与文案，没有功能改动。
+
+### 一、不再覆盖宿主的 `tool-skill` 行
+
+上一版把 `skill-filesystem` 改成独立行 ID，但 `tool-skill` 留成了「无 config 的覆盖行」，
+理由是「覆盖成同样的内容、装两个包也不产生差别」。审核不认这个口径：cordis 的分层
+语义是后层按 id 整行覆盖，社区里已经有插件声明这一行，谁后加载谁整行赢，另一方写的
+config 会静默消失。
+
+这版直接把那行删掉。技能系统交给宿主：dsh 0.2.3 的 web/base preset 自带 `tool-skill`
+（本机 `~/.dsh/profiles/desktop/cordis.patch.yml` 第 166 行就有），本包只负责用
+`gui-skill-filesystem` 这个独立实例登记自己的技能目录，再由宿主的加载器消费。
+
+不起第二个实例替代的原因不变：`tool-skill` 是单例消费方，两个实例会把同一批工具
+重复登记进目录。
+
+### 二、`failOnStartupError` 改成 false
+
+原来是 true，理由是「缺 uvx 时宁可显示红色失败，也不要静默降级成零工具」。审核要求
+改 false：插件行的启动失败会被渲染成宿主级错误，一个可选组件的依赖没装不该让用户
+以为整个宿主坏了。这条按审核意见改。
+
+代价是缺依赖时不再有红色提示，只能从「工具没出来」看出来。补偿写进三处：
+locale 的中英文商店描述（写明 Windows only、依赖 uvx、首次启动拉 Python 3.12–3.14）、
+README 的「运行要求与权限」、`docs/DETAIL.md` 的「运行要求」，都给了两步排查法。
+
+### 三、商店文案补齐平台、依赖与权限
+
+`locale/zh.json` 与 `en.json` 的描述加上 Python 版本区间（`uvx` 首次启动拉
+3.12–3.14），英文侧明确 `Windows only`。`"os": ["win32"]` 和 LICENSE 进 `files`
+上一版已经做了，这版只补文案。
+
+community-plugins 仓库里的条目同步：`version` 从 1.3.1 改成 1.3.7，
+`descriptionEn` 补上 only runs on Windows、needs uvx and Python 3.12-3.14、
+includes registry and PowerShell operations。
+
+### 验到哪一步
+
+selftest 加了三条断言盯着这次的口径：不许出现 `- id: tool-skill`（覆盖宿主行）、
+`failOnStartupError` 必须是 false、商店描述必须写到平台与依赖。离线自检和联网自检
+都是全绿。CI 三个 job 在推 main 后跑过。
+
+真机没验的：`tool-skill` 那行删掉后，技能在宿主里是否照旧被消费。本机 profile 自带
+这一行，合并结果应该不变，但这是推理，不是实测。
+
 ## 1.3.6
 
 2026-12-07。这一版是一次代码审计（19 条问题）的落地，加上商店审核三条阻塞项的收口
@@ -25,7 +73,7 @@
 
 `tool-skill` 那行保留成无 config 的覆盖声明，原因写在文件注释里：它是单例消费方，
 开出两个实例会把同一批工具重复登记。两边都装时它注入的 skill 内容与多面手一致，
-覆盖不改变行为。
+覆盖不改变行为。（1.3.7 按审核口径把这行删了，见上一节。）
 
 审核给的第二个方案 `ctx.skills.registerProvider` 本机有真实用例可查
 （`dsh-guizang-design/lib/index.js:123` 在 `apply(ctx)` 里 `ctx.effect(() => ctx.skills.registerProvider(...))`，
@@ -59,7 +107,8 @@ selftest 加了两道防回归：LICENSE 必须同时在 `files` 和磁盘上；
 不会装完才发现八个工具一个都不出现。
 
 `failOnStartupError: true` 保留。它在缺 uvx 时让插件行直接显示失败，而不是静默降级成
-「零工具」的插件（后者用户只会觉得 AI 变笨了，查不到原因）。代价换成文字说明：
+「零工具」的插件（后者用户只会觉得 AI 变笨了，查不到原因）。（1.3.7 按审核要求改成
+false，理由见上一节。）代价换成文字说明：
 locale 的商店描述里写明依赖 uv/uvx；`docs/DETAIL.md` 新增「运行要求」和「权限范围」
 两节；README 新增「运行要求与权限」一节，列出任意 PowerShell、注册表写入（含
 `HKCU\...\Run` 自启项）、结束进程、剪贴板读写、屏幕进上下文、接管鼠标键盘、

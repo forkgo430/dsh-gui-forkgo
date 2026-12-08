@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "GUI（桌面与窗口控制）",
-    "description": "仅 Windows，依赖 uv/uvx。让 AI 直接操作桌面：截图、点击、输入、窗口进程、文件、注册表、虚拟桌面。会执行 PowerShell、写注册表启动项、结束进程、接管鼠标键盘。",
+    "description": "仅 Windows，依赖 uv/uvx：首次启动由 uvx 拉取 Python 3.12–3.14 和 pywin32、comtypes 等依赖。让 AI 直接操作桌面：截图、点击、输入、窗口进程、文件、注册表、虚拟桌面。会执行 PowerShell 命令、写注册表启动项、结束进程、接管鼠标键盘。",
     "detail": "docs/DETAIL.md"
   }
 }
