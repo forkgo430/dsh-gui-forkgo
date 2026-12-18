@@ -1,0 +1,61 @@
+{
+  "name": "dsh-gui-forkgo",
+  "version": "2.2.0",
+  "description": "让 AI 像你一样操作 Windows 电脑：看屏幕、点按钮、输入与拖拽，管理窗口、程序和虚拟桌面，也能处理文件、注册表与 PowerShell 命令。10 个 MCP 工具覆盖屏幕、键鼠、窗口、程序、系统、网页、虚拟桌面与隔离会话，另带一份使用技能 · 仅 Windows · 内置 Rust 内核",
+  "type": "module",
+  "main": "bridge.js",
+  "exports": {
+    "./bridge.js": "./bridge.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "bridge.js",
+    "cordis.patch.yml",
+    "skills",
+    "locale",
+    "docs",
+    "icon.svg",
+    "LICENSE",
+    "README.md",
+    "selftest.js",
+    "NOTICE.md"
+  ],
+  "engines": {
+    "dsh": ">=0.2.0 <0.4.0"
+  },
+  "os": [
+    "win32"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml",
+      "platforms": [
+        "win32"
+      ]
+    }
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "mcp",
+    "windows",
+    "gui",
+    "ui-automation",
+    "computer-use",
+    "skill"
+  ],
+  "author": "赢容",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/forkgo430/dsh-gui-forkgo.git",
+    "directory": "dsh-bundle"
+  },
+  "homepage": "https://github.com/forkgo430/dsh-gui-forkgo#readme",
+  "bugs": {
+    "url": "https://github.com/forkgo430/dsh-gui-forkgo/issues"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "GUI (desktop and window control)",
+    "description": "Windows only. Lets the AI use your computer the way you do: see the screen, click, type and drag, manage windows, programs and virtual desktops, and run PowerShell commands, read or write files and the registry, and manage processes. 10 MCP tools cover screen, keyboard and mouse, windows, programs, system, web, virtual desktops and isolated sessions. Built-in Rust core with no extra runtime required. It asks before taking over your mouse and keyboard, and telemetry is off by default.",
+    "detail": "docs/DETAIL.md"
+  }
+}

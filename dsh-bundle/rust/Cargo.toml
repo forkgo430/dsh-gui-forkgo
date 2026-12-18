@@ -1,0 +1,22 @@
+[package]
+name = "dsh-gui-core"
+version = "2.2.0"
+edition = "2021"
+description = "Rust core for dsh-gui-forkgo: Windows desktop MCP server"
+license = "MIT"
+
+[[bin]]
+name = "dsh-gui-core"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+base64 = "0.22"
+png = "0.17"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

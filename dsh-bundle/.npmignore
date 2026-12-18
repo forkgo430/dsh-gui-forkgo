@@ -1,0 +1,20 @@
+# npm 打包以 package.json 的 files 白名单为准：bin、bridge.js、cordis.patch.yml、
+# skills、locale、docs、icon.svg、LICENSE、NOTICE.md、README.md、selftest.js。
+# 这里只兜底排除本地构建与编辑器残留。
+
+rust/target/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.bak
+*.bak-*
+*.orig
+*.rej
+*.log
+*.tgz

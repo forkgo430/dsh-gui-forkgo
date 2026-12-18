@@ -1,0 +1,16 @@
+{
+  "name": "dsh-gui-forkgo-monorepo",
+  "version": "2.2.0",
+  "description": "让 AI 像你一样操作 Windows 电脑：看屏幕、点按钮、输入与拖拽，管理窗口、程序和虚拟桌面，也能处理文件、注册表与 PowerShell 命令。10 个工具 + 一份使用技能。",
+  "private": true,
+  "scripts": {
+    "selftest": "node dsh-bundle/selftest.js",
+    "selftest:offline": "node dsh-bundle/selftest.js --no-connect"
+  },
+  "license": "MIT",
+  "author": "赢容",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/forkgo430/dsh-gui-forkgo.git"
+  }
+}

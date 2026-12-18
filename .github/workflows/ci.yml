@@ -1,0 +1,99 @@
+name: CI
+
+# 门禁：包结构、技能 frontmatter、文档口径与 Rust 内核连接层。
+# 结构检查在 Linux；Rust 构建与 MCP 冒烟在 Windows。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  structure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 项目结构自检
+        working-directory: dsh-bundle
+        run: node selftest.js --no-connect
+
+      - name: 版本与 files 声明一致
+        run: |
+          node -e "
+          const fs = require('fs');
+          const root = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const bundle = JSON.parse(fs.readFileSync('dsh-bundle/package.json', 'utf8'));
+          const changelog = fs.readFileSync('CHANGELOG.md', 'utf8');
+          let bad = 0;
+          const ok = (m) => console.log('  ✓ ' + m);
+          const fail = (m) => { bad++; console.error('  ✗ ' + m); };
+          if (root.version === bundle.version) ok('根 package.json 与 dsh-bundle 版本一致: ' + root.version);
+          else fail('版本漂移: 根 ' + root.version + ' vs bundle ' + bundle.version);
+          if (changelog.includes('## ' + bundle.version)) ok('CHANGELOG 有 ' + bundle.version + ' 的条目');
+          else fail('CHANGELOG 缺 ' + bundle.version + ' 的条目');
+          for (const f of bundle.files ?? []) {
+            if (f.startsWith('!')) continue;
+            if (!fs.existsSync('dsh-bundle/' + f)) fail('package.json files 里列了不存在的: ' + f);
+          }
+          ok('package.json 的 files 正向条目全部存在');
+          process.exit(bad ? 1 : 0);
+          "
+
+  connect:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust 单元测试
+        working-directory: dsh-bundle/rust
+        run: cargo test --release
+
+      - name: 构建 Rust 内核
+        working-directory: dsh-bundle/rust
+        run: |
+          cargo build --release
+          Copy-Item target\release\dsh-gui-core.exe ..\bin\dsh-gui-core.exe -Force
+
+      - name: 连接层与冒烟自检
+        working-directory: dsh-bundle
+        run: node selftest.js
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: README 与 bundle 自洽
+        run: |
+          node -e "
+          const fs = require('fs');
+          const readme = fs.readFileSync('README.md', 'utf8');
+          const pkg = JSON.parse(fs.readFileSync('dsh-bundle/package.json', 'utf8'));
+          let bad = 0;
+          const ok = (m) => console.log('  ✓ ' + m);
+          const fail = (m) => { bad++; console.error('  ✗ ' + m); };
+          if (readme.includes(pkg.name)) ok('README 提到的包名与 package.json 一致: ' + pkg.name);
+          else fail('README 里的包名与 ' + pkg.name + ' 不一致');
+          const st = fs.readFileSync('dsh-bundle/selftest.js', 'utf8');
+          const m = st.match(/EXPECTED_TOOL_COUNT\s*=\s*(\d+)/);
+          const expected = m ? parseInt(m[1], 10) : null;
+          if (expected && new RegExp(expected + ' 个(?: MCP )?工具').test(readme)) ok('README 的工具数与实现一致: ' + expected);
+          else fail('README 的工具数与 selftest 对不上（期望 ' + expected + '）');
+          if (readme.includes('虚拟桌面') || readme.includes('VirtualDesktop')) ok('README 提到虚拟桌面能力');
+          else fail('README 没提虚拟桌面能力');
+          if (fs.existsSync('LICENSE')) ok('LICENSE 存在'); else fail('缺 LICENSE');
+          if (fs.existsSync('CHANGELOG.md')) ok('CHANGELOG.md 存在'); else fail('缺 CHANGELOG.md');
+          process.exit(bad ? 1 : 0);
+          "

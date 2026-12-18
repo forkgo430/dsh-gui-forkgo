@@ -1,0 +1,48 @@
+- insert:
+    - id: gui-app-access
+      # 宿主侧的授权提问卡：模型调用 gui_app_access 时，通过 DSH 自己的问答卡
+      # 向用户确认是否允许操作某个应用。答案写到共享授权表 app-consent.json，
+      # MCP 内核执行动作前读取同一张表。
+      name: 'dsh-gui-forkgo/bridge.js'
+      inject: [tools, userQuestions]
+
+- insert:
+    - id: gui
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        # 工具名前缀：mcp__<serverName>__<工具名>
+        serverName: gui
+        transport: stdio
+        # 内置 Rust 内核，随 npm 包直接分发，不需要额外的运行时或包管理器。
+        # 路径由 !!js 从本包位置反解，装在哪里都能用。
+        command: !!js >-
+          (() => {
+            const path = process.getBuiltinModule('node:path');
+            const requireFromBase = process.getBuiltinModule('node:module').createRequire(baseUrl);
+            const bundleDir = path.dirname(requireFromBase.resolve('dsh-gui-forkgo/package.json'));
+            return path.join(bundleDir, 'bin', 'dsh-gui-core.exe');
+          })()
+        args: []
+        toolCallTimeoutMs: 120000
+        startupTimeoutMs: 30000
+        failOnStartupError: false
+        reconnect:
+          enabled: true
+          maxAttempts: 5
+
+# 把本包 skills/ 挂进技能扫描根。用独立行 ID，不覆盖宿主的 skill-filesystem 行。
+- insert:
+    - id: gui-skill-filesystem
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        # 技能注册按 provider 名判重，宿主实例叫 filesystem，这里另起名字。
+        providerName: gui-filesystem
+        includeDefaultRoots: false
+        customSkillDirs:
+          - !!js >-
+              process.getBuiltinModule('node:path').join(
+                process.getBuiltinModule('node:path').dirname(
+                  process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-gui-forkgo/package.json')
+                ),
+                'skills'
+              )
