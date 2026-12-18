@@ -28,7 +28,7 @@ GUI 是 DSH 的 Windows 桌面操作插件。它让 AI 能够观察界面并直�
 npm i dsh-gui-forkgo
 
 # ② 指定版本
-npm i dsh-gui-forkgo@2.2.0
+npm i dsh-gui-forkgo@2.2.1
 
 # ③ 本地目录（开发用这个）
 #    插件页 → 添加插件 → 本地目录 → 选本仓的 dsh-bundle/

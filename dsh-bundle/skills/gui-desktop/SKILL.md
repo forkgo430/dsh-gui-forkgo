@@ -5,7 +5,7 @@ license: MIT
 compatibility: Windows 10/11；由 GUI 插件（dsh-gui-forkgo）挂载内置 Rust MCP 内核
 metadata:
   author: 赢容
-  version: "2.2.0"
+  version: "2.2.1"
 ---
 
 # 在 Windows 上操作界面的正确链路

@@ -1,6 +1,6 @@
 {
   "name": "dsh-gui-forkgo",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "让 AI 像你一样操作 Windows 电脑：看屏幕、点按钮、输入与拖拽，管理窗口、程序和虚拟桌面，也能处理文件、注册表与 PowerShell 命令。10 个 MCP 工具覆盖屏幕、键鼠、窗口、程序、系统、网页、虚拟桌面与隔离会话，另带一份使用技能 · 仅 Windows · 内置 Rust 内核",
   "type": "module",
   "main": "bridge.js",

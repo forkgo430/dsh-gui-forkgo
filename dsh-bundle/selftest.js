@@ -40,7 +40,7 @@ console.log('结构：');
 const pkg = JSON.parse(read(join(HERE, 'package.json')));
 const rootPkg = JSON.parse(read(join(HERE, '..', 'package.json')));
 
-if (pkg.version === '2.2.0' && rootPkg.version === '2.2.0') ok('版本号 2.2.0（根与 bundle 一致）');
+if (pkg.version === '2.2.1' && rootPkg.version === '2.2.1') ok('版本号 2.2.1（根与 bundle 一致）');
 else bad(`版本不一致：bundle=${pkg.version} root=${rootPkg.version}`);
 
 if (pkg.dsh?.bundle?.patch === './cordis.patch.yml') ok('package.json 声明了 dsh.bundle.patch');
@@ -176,8 +176,8 @@ const rustDir = join(HERE, 'rust');
 const cargoPath = join(rustDir, 'Cargo.toml');
 if (existsSync(cargoPath)) {
   const cargo = read(cargoPath);
-  if (/^version\s*=\s*"2\.2\.0"/m.test(cargo)) ok('Cargo.toml 版本 2.2.0');
-  else bad('Cargo.toml 版本不是 2.2.0');
+  if (/^version\s*=\s*"2\.2\.1"/m.test(cargo)) ok('Cargo.toml 版本 2.2.1');
+  else bad('Cargo.toml 版本不是 2.2.1');
   if (/opt-level\s*=\s*"z"/.test(cargo) && /lto\s*=\s*true/.test(cargo)) ok('release 配置开启体积优化');
   else bad('release 配置没有体积优化');
   if (/^\s*(windows|windows-sys|windows-sys64)\s*=/m.test(cargo)) bad('Cargo.toml 引入了 windows crate（本机工具链链接不了）');
@@ -203,8 +203,8 @@ if (existsSync(join(rustDir, 'src', 'main.rs'))) {
   const missingTools = EXPECTED_TOOLS.filter((t) => !mainText.includes(`"${t}"`));
   if (missingTools.length) bad(`main.rs 缺工具注册：${missingTools.join(', ')}`);
   else ok('main.rs 注册了 10 个工具');
-  if (/const VERSION:\s*&str\s*=\s*"2\.2\.0"/.test(mainText)) ok('serverInfo 版本 2.2.0');
-  else bad('serverInfo 版本不是 2.2.0');
+  if (/const VERSION:\s*&str\s*=\s*"2\.2\.1"/.test(mainText)) ok('serverInfo 版本 2.2.1');
+  else bad('serverInfo 版本不是 2.2.1');
   if (mainText.includes('in_rx') && mainText.includes('catch_unwind') && mainText.includes('out_tx')) ok('内核采用读/执行/写分离线程并捕获 panic');
   else bad('内核线程模型或 panic 兜底缺失');
   const oldInMain = OLD_TOOL_NAMES.filter((t) => new RegExp(`"name":\\s*"${t}"`).test(mainText));
@@ -272,8 +272,8 @@ else {
     else bad(`${d.name}: description 缺失或过短`);
   }
   const skillText = read(join(skillsRoot, 'gui-desktop', 'SKILL.md'));
-  if (skillText.includes('version: "2.2.0"')) ok('gui-desktop 技能版本 2.2.0');
-  else bad('gui-desktop 技能版本不是 2.2.0');
+  if (skillText.includes('version: "2.2.1"')) ok('gui-desktop 技能版本 2.2.1');
+  else bad('gui-desktop 技能版本不是 2.2.1');
   if (/^x/.test(skillText)) note('unreachable');
   for (const stale of ['windows_mcp/windows_mcp', 'third_party/windows_mcp', 'RuntimeId', 'control_overlay_art.py']) {
     if (skillText.includes(stale)) bad(`SKILL.md 仍引用旧实现：${stale}`);
@@ -312,8 +312,8 @@ console.log('文档与发布信息：');
 const changelogPath = join(HERE, '..', 'CHANGELOG.md');
 if (existsSync(changelogPath)) {
   const log = read(changelogPath);
-  if (/^##\s*2\.2\.0\b/m.test(log)) ok('CHANGELOG 有 2.2.0 条目');
-  else bad('CHANGELOG 缺少 2.2.0 条目');
+  if (/^##\s*2\.2\.1\b/m.test(log)) ok('CHANGELOG 有 2.2.1 条目');
+  else bad('CHANGELOG 缺少 2.2.1 条目');
 } else bad('CHANGELOG.md 不存在');
 const readme = existsSync(join(HERE, 'README.md')) ? read(join(HERE, 'README.md')) : '';
 if (readme.includes('10 个工具')) ok('bundle README 保留 10 个工具说明');
@@ -415,10 +415,10 @@ async function runConnectChecks(exe) {
     const init = await rpc('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'dsh-selftest', version: '2.2.0' },
+      clientInfo: { name: 'dsh-selftest', version: '2.2.1' },
     }, 15000);
     const info = init?.serverInfo ?? {};
-    if (info.name === 'dsh-gui-core' && info.version === '2.2.0') ok(`initialize 成功：${info.name} ${info.version}`);
+    if (info.name === 'dsh-gui-core' && info.version === '2.2.1') ok(`initialize 成功：${info.name} ${info.version}`);
     else bad(`initialize serverInfo 不对：${JSON.stringify(info)}`);
     notify('notifications/initialized', {});
 

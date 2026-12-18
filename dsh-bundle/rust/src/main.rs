@@ -7,7 +7,7 @@ mod win;
 use serde_json::{json, Map, Value};
 use std::io::{self, BufRead, Write};
 
-const VERSION: &str = "2.2.0";
+const VERSION: &str = "2.2.1";
 
 fn obj_schema(properties: Value, required: &[&str]) -> Value {
     let mut m = Map::new();
