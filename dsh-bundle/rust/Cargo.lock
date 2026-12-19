@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-gui-core"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "base64",
  "png",

@@ -40,7 +40,7 @@ console.log('结构：');
 const pkg = JSON.parse(read(join(HERE, 'package.json')));
 const rootPkg = JSON.parse(read(join(HERE, '..', 'package.json')));
 
-if (pkg.version === '2.2.1' && rootPkg.version === '2.2.1') ok('版本号 2.2.1（根与 bundle 一致）');
+if (pkg.version === '2.2.2' && rootPkg.version === '2.2.2') ok('版本号 2.2.2（根与 bundle 一致）');
 else bad(`版本不一致：bundle=${pkg.version} root=${rootPkg.version}`);
 
 if (pkg.dsh?.bundle?.patch === './cordis.patch.yml') ok('package.json 声明了 dsh.bundle.patch');
@@ -56,10 +56,10 @@ else ok('无 exports 字段');
 if (Array.isArray(pkg.os) && pkg.os.includes('win32')) ok(`os 限定：${pkg.os.join(', ')}`);
 else bad(`package.json 没声明 "os": ["win32"]（当前：${JSON.stringify(pkg.os)}）`);
 
-if (typeof pkg.engines?.dsh === 'string' && /<\s*0\.4\.0/.test(pkg.engines.dsh)) {
-  ok(`engines.dsh 覆盖 0.3：${pkg.engines.dsh}`);
+if (pkg.engines?.dsh === '>=0.2.0 <0.4.0-0') {
+  ok(`engines.dsh 覆盖 0.3 且排除 0.4 预发布：${pkg.engines.dsh}`);
 } else {
-  bad(`engines.dsh 没覆盖 0.3（当前：${JSON.stringify(pkg.engines?.dsh)}）`);
+  bad(`engines.dsh 应为 >=0.2.0 <0.4.0-0（当前：${JSON.stringify(pkg.engines?.dsh)}）`);
 }
 
 if (pkg.dsh?.manifestVersion === 1) ok('dsh.manifestVersion = 1');
@@ -80,8 +80,8 @@ if ((pkg.files ?? []).includes('NOTICE.md') && existsSync(join(HERE, 'NOTICE.md'
 else bad('NOTICE.md 没进 files 或文件不在');
 
 const exePath = join(HERE, 'bin', 'dsh-gui-core.exe');
-if ((pkg.files ?? []).includes('bin')) ok('bin 在 files 里');
-else bad('bin 没进 files，发布包不会带内核可执行文件');
+if ((pkg.files ?? []).includes('bin/dsh-gui-core.exe')) ok('bin/dsh-gui-core.exe 在 files 里');
+else bad('内核可执行文件没进 files，发布包不会带内核');
 if (existsSync(exePath)) {
   const size = statSync(exePath).size;
   if (size > 300 * 1024 && size < 3 * 1024 * 1024) ok(`bin/dsh-gui-core.exe 存在（${(size / 1024).toFixed(0)} KB）`);
@@ -100,12 +100,12 @@ const walk = (dir, depth) => {
     if (['node_modules', '__pycache__', 'target', 'third_party', '.git'].includes(d.name)) continue;
     const full = join(dir, d.name);
     if (d.isDirectory()) walk(full, depth + 1);
-    else if (/\.bak(\.|[-0-9]|$)/i.test(d.name)) strays.push(full.slice(HERE.length + 1));
+    else if (/\.(bak|old)(\.|[-0-9]|$)/i.test(d.name)) strays.push(full.slice(HERE.length + 1));
   }
 };
 walk(HERE, 0);
 if (strays.length) bad(`包里夹带备份文件：${strays.join(', ')}`);
-else ok('没有 .bak 残留');
+else ok('没有 .bak / .old 残留');
 
 // 对外描述的红线：不出现内部 build 号、负面未验证表述和旧依赖要求
 const shippedDocs = [
@@ -176,8 +176,8 @@ const rustDir = join(HERE, 'rust');
 const cargoPath = join(rustDir, 'Cargo.toml');
 if (existsSync(cargoPath)) {
   const cargo = read(cargoPath);
-  if (/^version\s*=\s*"2\.2\.1"/m.test(cargo)) ok('Cargo.toml 版本 2.2.1');
-  else bad('Cargo.toml 版本不是 2.2.1');
+  if (/^version\s*=\s*"2\.2\.2"/m.test(cargo)) ok('Cargo.toml 版本 2.2.2');
+  else bad('Cargo.toml 版本不是 2.2.2');
   if (/opt-level\s*=\s*"z"/.test(cargo) && /lto\s*=\s*true/.test(cargo)) ok('release 配置开启体积优化');
   else bad('release 配置没有体积优化');
   if (/^\s*(windows|windows-sys|windows-sys64)\s*=/m.test(cargo)) bad('Cargo.toml 引入了 windows crate（本机工具链链接不了）');
@@ -203,8 +203,13 @@ if (existsSync(join(rustDir, 'src', 'main.rs'))) {
   const missingTools = EXPECTED_TOOLS.filter((t) => !mainText.includes(`"${t}"`));
   if (missingTools.length) bad(`main.rs 缺工具注册：${missingTools.join(', ')}`);
   else ok('main.rs 注册了 10 个工具');
-  if (/const VERSION:\s*&str\s*=\s*"2\.2\.1"/.test(mainText)) ok('serverInfo 版本 2.2.1');
-  else bad('serverInfo 版本不是 2.2.1');
+  if (/const VERSION:\s*&str\s*=\s*"2\.2\.2"/.test(mainText)) ok('serverInfo 版本 2.2.2');
+  else bad('serverInfo 版本不是 2.2.2');
+  if (['window_closed', 'element_gone', 'process_exited', '"process"'].every((k) => mainText.includes(k))) ok('Input wait_for 参数表包含窗口关闭、元素消失、进程退出与 process 字段');
+  else bad('Input wait_for 参数表缺少新等待条件或 process 字段');
+  const winText = read(join(HERE, 'rust', 'src', 'win.rs'));
+  if (winText.includes('mouse_move_smooth') && winText.includes('mouse_drag_path') && winText.includes('ease_in_out_cubic')) ok('鼠标移动与拖拽使用平滑轨迹');
+  else bad('鼠标平滑轨迹实现缺失');
   if (mainText.includes('in_rx') && mainText.includes('catch_unwind') && mainText.includes('out_tx')) ok('内核采用读/执行/写分离线程并捕获 panic');
   else bad('内核线程模型或 panic 兜底缺失');
   const oldInMain = OLD_TOOL_NAMES.filter((t) => new RegExp(`"name":\\s*"${t}"`).test(mainText));
@@ -217,6 +222,8 @@ if (existsSync(join(rustDir, 'src', 'tools', 'window.rs'))) {
   else bad('Window 没有接授权表 app-consent.json');
   if (winText.includes('authz_gate') && winText.includes('gui_app_access')) ok('Window 默认拒绝并引导 gui_app_access');
   else bad('Window 授权门不完整');
+  if (!/"grant"\s*=>/.test(winText) && !winText.includes('action=\\"grant\\"') && winText.includes('只能由宿主 gui_app_access 问答卡确认')) ok('Window 无模型侧授权捷径，仅保留宿主问答卡路径');
+  else bad('Window 仍保留模型侧 grant 入口或提示');
 } else bad('tools/window.rs 不存在');
 if (existsSync(join(rustDir, 'src', 'tools', 'control.rs'))) {
   const ctlText = read(join(rustDir, 'src', 'tools', 'control.rs'));
@@ -226,6 +233,8 @@ if (existsSync(join(rustDir, 'src', 'tools', 'control.rs'))) {
   else bad('控制权回收没有清信任状态');
   if (ctlText.includes('control-consent.json') && ctlText.includes('CONSENT_TTL_MS') && ctlText.includes('DSH_GUI_CONTROL_CONSENT_FILE')) ok('接管授权持久化带 TTL 与测试路径覆盖');
   else bad('接管授权持久化缺失');
+  if (ctlText.includes('记住 60 分钟') && ctlText.includes('重启插件仍然有效')) ok('键鼠接管弹框明确说明 60 分钟持久化');
+  else bad('键鼠接管弹框未说明 60 分钟持久化');
 } else bad('tools/control.rs 不存在');
 if (existsSync(join(rustDir, 'src', 'tools', 'script.rs'))) {
   const scriptText = read(join(rustDir, 'src', 'tools', 'script.rs'));
@@ -272,8 +281,8 @@ else {
     else bad(`${d.name}: description 缺失或过短`);
   }
   const skillText = read(join(skillsRoot, 'gui-desktop', 'SKILL.md'));
-  if (skillText.includes('version: "2.2.1"')) ok('gui-desktop 技能版本 2.2.1');
-  else bad('gui-desktop 技能版本不是 2.2.1');
+  if (skillText.includes('version: "2.2.2"')) ok('gui-desktop 技能版本 2.2.2');
+  else bad('gui-desktop 技能版本不是 2.2.2');
   if (/^x/.test(skillText)) note('unreachable');
   for (const stale of ['windows_mcp/windows_mcp', 'third_party/windows_mcp', 'RuntimeId', 'control_overlay_art.py']) {
     if (skillText.includes(stale)) bad(`SKILL.md 仍引用旧实现：${stale}`);
@@ -293,6 +302,8 @@ if (existsSync(bridgeFile)) {
   else bad('bridge.js 里找不到 gui_app_access');
   if (/app-consent\.json/.test(src)) ok('bridge.js 写入共享授权表 app-consent.json');
   else bad('bridge.js 没写到共享授权表');
+  if (src.includes("LABEL_DENY_RECOMMENDED = '拒绝（推荐）'") && src.includes('{ label: LABEL_DENY_RECOMMENDED')) ok('授权问答卡默认推荐拒绝选项');
+  else bad('授权问答卡未提供推荐拒绝选项');
   if (src.includes('Python 侧')) bad('bridge.js 注释还写着 Python 侧');
   else ok('bridge.js 已改为 Rust 内核口径');
 } else bad('bridge.js 不在包里');
@@ -312,8 +323,8 @@ console.log('文档与发布信息：');
 const changelogPath = join(HERE, '..', 'CHANGELOG.md');
 if (existsSync(changelogPath)) {
   const log = read(changelogPath);
-  if (/^##\s*2\.2\.1\b/m.test(log)) ok('CHANGELOG 有 2.2.1 条目');
-  else bad('CHANGELOG 缺少 2.2.1 条目');
+  if (/^##\s*2\.2\.2\b/m.test(log)) ok('CHANGELOG 有 2.2.2 条目');
+  else bad('CHANGELOG 缺少 2.2.2 条目');
 } else bad('CHANGELOG.md 不存在');
 const readme = existsSync(join(HERE, 'README.md')) ? read(join(HERE, 'README.md')) : '';
 if (readme.includes('10 个工具')) ok('bundle README 保留 10 个工具说明');
@@ -415,10 +426,10 @@ async function runConnectChecks(exe) {
     const init = await rpc('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'dsh-selftest', version: '2.2.1' },
+      clientInfo: { name: 'dsh-selftest', version: '2.2.2' },
     }, 15000);
     const info = init?.serverInfo ?? {};
-    if (info.name === 'dsh-gui-core' && info.version === '2.2.1') ok(`initialize 成功：${info.name} ${info.version}`);
+    if (info.name === 'dsh-gui-core' && info.version === '2.2.2') ok(`initialize 成功：${info.name} ${info.version}`);
     else bad(`initialize serverInfo 不对：${JSON.stringify(info)}`);
     notify('notifications/initialized', {});
 
@@ -485,11 +496,25 @@ async function runConnectChecks(exe) {
     if (!authzList.isError) ok('Window(authz list) 响应正常');
     else bad(`Window(authz list) 异常：${authzList.text.slice(0, 160)}`);
 
+    const authzRequest = await callTool('Window', {
+      mode: 'authz', action: 'request', app: 'C:\\Windows\\System32\\notepad.exe',
+    });
+    if (!authzRequest.isError && authzRequest.text.includes('gui_app_access') && !authzRequest.text.includes('grant')) {
+      ok('Window(authz request) 只引导宿主 gui_app_access 问答卡');
+    } else bad(`Window(authz request) 文案异常：${authzRequest.text.slice(0, 200)}`);
+
     const grant = await callTool('Window', {
       mode: 'authz', action: 'grant', app: 'C:\\Windows\\System32\\notepad.exe',
     });
-    if (!grant.isError && grant.text.includes('允许操作')) ok('Window(authz grant) 写入临时授权表');
-    else bad(`Window(authz grant) 异常：${grant.text.slice(0, 160)}`);
+    let grantLeaked = false;
+    if (existsSync(consentFile)) {
+      try {
+        const store = JSON.parse(read(consentFile));
+        grantLeaked = Boolean(store?.apps?.['c:\\windows\\system32\\notepad.exe']);
+      } catch { grantLeaked = false; }
+    }
+    if (grant.text.includes('不支持') && !grantLeaked && !grant.text.includes('允许操作')) ok('Window(authz grant) 已禁用且不会写入授权表');
+    else bad(`Window(authz grant) 仍可用或写入了授权表：${grant.text.slice(0, 160)}`);
 
     const disp = await callTool('Screen', { mode: 'displays' });
     if (!disp.isError && disp.text.length > 10) ok('Screen(displays) 返回显示器信息');

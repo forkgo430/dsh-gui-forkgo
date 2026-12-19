@@ -54,7 +54,8 @@ fn dispatch_action(a: &Map<String, Value>, action: &str, depth: usize) -> ToolRe
         "scroll" => {
             if a.get("loc").is_some() || a.get("label").is_some() {
                 if let Ok((x, y)) = resolve_point(a, "") {
-                    win::mouse_move(x, y);
+                    win::mouse_move_smooth(x, y);
+                    std::thread::sleep(Duration::from_millis(20));
                 }
             }
             let direction = arg_string(a, "direction", "down").to_lowercase();
@@ -100,7 +101,10 @@ fn dispatch_action(a: &Map<String, Value>, action: &str, depth: usize) -> ToolRe
                 win::GetCursorPos(&mut pt);
                 (pt.x, pt.y)
             });
-            win::mouse_move(x, y);
+            win::mouse_move_smooth(x, y);
+            if a.get("loc").is_some() || a.get("label").is_some() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
             let button = arg_string(a, "button", "left");
             let down = action == "mouse_down";
             win::send_mouse_event(win::mouse_button_flags(&button, down), 0, 0, 0);
@@ -192,21 +196,13 @@ fn action_move(a: &Map<String, Value>) -> ToolResult {
         _ => 0.3,
     }.max(0.0);
     let steps = arg_opt_i64(a, "drag_steps").map(|v| v.max(1) as i32).unwrap_or(20);
-    win::mouse_move(x, y);
+    win::mouse_move_smooth(x, y);
     if drag {
         let tx = if to_x != 0 { to_x } else { x };
         let ty = if to_y != 0 { to_y } else { y };
         std::thread::sleep(Duration::from_millis(40));
         win::send_mouse_event(win::MOUSEEVENTF_LEFTDOWN, 0, 0, 0);
-        for i in 1..=steps {
-            let t = i as f64 / steps as f64;
-            let px = (x as f64 + (tx as f64 - x as f64) * t).round() as i32;
-            let py = (y as f64 + (ty as f64 - y as f64) * t).round() as i32;
-            win::mouse_move(px, py);
-            if duration > 0.0 {
-                std::thread::sleep(Duration::from_secs_f64(duration / steps as f64));
-            }
-        }
+        win::mouse_drag_path(x, y, tx, ty, steps, duration);
         win::send_mouse_event(win::MOUSEEVENTF_LEFTUP, 0, 0, 0);
         Ok(ok_text(format!("Dragged ({}, {}) -> ({}, {})", x, y, tx, ty)))
     } else {
@@ -236,10 +232,61 @@ fn collect_child_text(hwnd: win::HWND, out: &mut Vec<String>, limit: usize) {
     }
 }
 
+fn wait_window_title_exists(needle: &str) -> bool {
+    let needle = needle.trim().to_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    win::visible_windows()
+        .iter()
+        .take(200)
+        .any(|w| w.title.to_lowercase().contains(&needle))
+}
+
+fn wait_text_exists(needle: &str, scope: Option<&str>) -> bool {
+    let needle = needle.trim().to_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    let scope = scope.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
+    for w in win::visible_windows().iter().take(200) {
+        if let Some(ref scope) = scope {
+            if !w.title.to_lowercase().contains(scope) {
+                continue;
+            }
+        }
+        if w.title.to_lowercase().contains(&needle) {
+            return true;
+        }
+        let mut child_texts = Vec::new();
+        collect_child_text(w.hwnd, &mut child_texts, 120);
+        if child_texts.iter().any(|t| t.to_lowercase().contains(&needle)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn wait_process_exists(spec: &str) -> bool {
+    let spec = spec.trim().to_lowercase();
+    if spec.is_empty() {
+        return false;
+    }
+    if let Ok(pid) = spec.parse::<u32>() {
+        return win::enumerate_processes().iter().any(|p| p.th32_process_id == pid);
+    }
+    let stem = spec.trim_end_matches(".exe");
+    win::enumerate_processes().iter().any(|p| {
+        let name = win::from_wide_buf(&p.sz_exe_file).to_lowercase();
+        name == spec || name.trim_end_matches(".exe") == stem
+    })
+}
+
 fn action_wait_for(a: &Map<String, Value>) -> ToolResult {
     let condition = arg_string(a, "condition", "").trim().to_lowercase();
     let text = arg_string(a, "text", "");
     let window_name = arg_string(a, "window_name", "");
+    let process = arg_string(a, "process", "");
     let timeout = arg_f64(a, "timeout", 10.0).clamp(0.0, 120.0);
     let interval = match a.get("interval") {
         Some(Value::Number(n)) => n.as_f64().unwrap_or(0.5),
@@ -247,7 +294,16 @@ fn action_wait_for(a: &Map<String, Value>) -> ToolResult {
         _ => 0.5,
     }.clamp(0.05, 5.0);
     if condition.is_empty() {
-        return Err("action=\"wait_for\" 需要 condition：text_exists / active_window / element_exists / element_enabled / focused_element".to_string());
+        return Err("action=\"wait_for\" 需要 condition：text_exists / active_window / element_exists / element_enabled / focused_element / window_closed / element_gone / process_exited".to_string());
+    }
+    if condition == "window_closed" && window_name.trim().is_empty() && text.trim().is_empty() {
+        return Err("condition=\"window_closed\" 需要 window_name（或 text）".to_string());
+    }
+    if condition == "element_gone" && text.trim().is_empty() {
+        return Err("condition=\"element_gone\" 需要 text：要等待消失的文字或控件文本".to_string());
+    }
+    if condition == "process_exited" && process.trim().is_empty() {
+        return Err("condition=\"process_exited\" 需要 process：进程名或 PID".to_string());
     }
     let start = Instant::now();
     loop {
@@ -310,6 +366,15 @@ fn action_wait_for(a: &Map<String, Value>) -> ToolResult {
                     found
                 }
             }
+            "window_closed" => {
+                let target = if !window_name.trim().is_empty() { window_name.as_str() } else { text.as_str() };
+                !wait_window_title_exists(target)
+            }
+            "element_gone" => {
+                let scope = if window_name.trim().is_empty() { None } else { Some(window_name.as_str()) };
+                !wait_text_exists(&text, scope)
+            }
+            "process_exited" => !wait_process_exists(&process),
             _ => return Err(format!("不支持的 wait_for condition：{condition}")),
         };
         if met {

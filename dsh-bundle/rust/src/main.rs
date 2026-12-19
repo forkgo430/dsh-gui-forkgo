@@ -7,7 +7,7 @@ mod win;
 use serde_json::{json, Map, Value};
 use std::io::{self, BufRead, Write};
 
-const VERSION: &str = "2.2.1";
+const VERSION: &str = "2.2.2";
 
 fn obj_schema(properties: Value, required: &[&str]) -> Value {
     let mut m = Map::new();
@@ -76,8 +76,9 @@ fn tools_list() -> Value {
                 "drag_steps": pint("拖拽步数，默认 20"),
                 "key": pstr("按键名，例如 enter / tab / esc / ctrl+c"),
                 "shortcut": pstr("快捷键组合，例如 ctrl+c / win+r / alt+tab"),
-                "condition": pstr("wait_for 条件：text_exists / active_window / element_exists / element_enabled / focused_element"),
+                "condition": pstr("wait_for 条件：text_exists / active_window / element_exists / element_enabled / focused_element / window_closed / element_gone / process_exited"),
                 "window_name": pstr("wait_for 的窗口名"),
+                "process": pstr("wait_for 的进程名或 PID（condition=process_exited 时使用）"),
                 "timeout": pnum("wait_for 超时秒数，默认 10"),
                 "interval": pnum("wait_for 轮询间隔秒数"),
                 "use_dom": pbool("保留参数，默认 false"),

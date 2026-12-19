@@ -5,7 +5,7 @@ license: MIT
 compatibility: Windows 10/11；由 GUI 插件（dsh-gui-forkgo）挂载内置 Rust MCP 内核
 metadata:
   author: 赢容
-  version: "2.2.1"
+  version: "2.2.2"
 ---
 
 # 在 Windows 上操作界面的正确链路
@@ -143,7 +143,8 @@ Origin 一样大，表现出来是"点偏了"而不是报错。UI 树给的坐�
 `wait` / `wait_for` 这类等步不要用 `sequence`，等的时间不确定，会把后面的步挤在一起。
 
 `Input(action="move")` 只移动不点击，用来触发悬停菜单；`scroll` 在指定点滚动，
-`wheel_times` 控制量。`multi_edit` 一次填多个输入框，`multi_select` 处理多选
+`wheel_times` 控制量。移动和点击前的定位带平滑轨迹，拖拽按缓动路径移动，不需要额外传参数。
+`multi_edit` 一次填多个输入框，`multi_select` 处理多选
 （`press_ctrl` 控制是否按住 Ctrl）。
 
 ### 3. 小步验证
@@ -157,6 +158,7 @@ Origin 一样大，表现出来是"点偏了"而不是报错。UI 树给的坐�
 - 点完 → 或者再取一次 UI 树，看刚才那个控件的文字/状态有没有变；没变就是没点进去
 - 输入完 → 读回来看值对不对（`type` 的 `clear` / `caret_position` 会影响结果）
 - 打开程序 → `Input(action="wait_for", condition="text_exists", text=...)` 比固定等待可靠
+- 等收尾 → `Input(action="wait_for")`：窗口关闭用 `condition="window_closed", window_name=...`；文字/控件消失用 `condition="element_gone", text=...`；进程结束用 `condition="process_exited", process=进程名或PID`
 
 工具返回 `clicked` 并不检查落点有没有被模态框盖住；如果怀疑有对话框挡路，
 先 `Screen` / `Window(mode="windows")` 看一眼，把挡路的对话框处理掉再点。
@@ -278,7 +280,7 @@ AI 在里面做什么，但 AI 的动作发生在另一个会话里，碰不到�
 | "点一下那个按钮" | `Screen(mode="full", region=那块)` → 从控件树拿坐标 → `Input(action="click", loc=...)` |
 | "在那个输入框里填内容" | `Screen` 确认输入框坐标 → `click` 聚焦 → `type` |
 | "打开某某程序" | 先 `pwsh` 试 `Start-Process`；GUI 流程才用 `Programs(mode="launch")` |
-| "等某个东西出现" | `Input(action="wait_for", condition="text_exists")`，别用固定等待 |
+| "等某个东西出现/消失、窗口关闭或进程结束" | `Input(action="wait_for")`：`text_exists` / `window_closed` / `element_gone` / `process_exited`，别用固定等待 |
 | "连点一串按钮/填一串表单" | `Input(action="sequence", steps=[...])`，一次调用跑完，比一步步省往返 |
 | "帮我整理窗口" | `VirtualDesktop` 建桌面 → `move_window`（只对本进程窗口有效） |
 | "这台机器几个屏、缩放多少" | `Screen(mode="displays")` |

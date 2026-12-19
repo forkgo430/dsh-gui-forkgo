@@ -125,7 +125,7 @@ pub fn ensure_control() -> Result<(), String> {
         win::clear_physical_release();
         let choice = win::message_box_yes_no_timeout(
             "GUI 插件请求接管键鼠",
-            "agent 即将控制这台电脑的鼠标和键盘。\n\n允许在本次会话里接管吗？\n（接管期间你动一下鼠标或键盘就会立刻收回。）",
+            "agent 即将控制这台电脑的鼠标和键盘。\n\n允许接管吗？同意后会在本机记住 60 分钟，期间重启插件仍然有效；你动一下鼠标或键盘，或调用 ControlStatus(release=true) 交还，会立刻失效。",
             Duration::from_millis(CONSENT_TIMEOUT_MS),
         );
         let mut st = control_state().lock().map_err(|_| "控制状态不可用".to_string())?;

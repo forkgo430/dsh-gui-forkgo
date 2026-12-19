@@ -14,6 +14,8 @@ Thumbs.db
 desktop.ini
 *.bak
 *.bak-*
+*.old
+*.old-*
 *.orig
 *.rej
 *.log

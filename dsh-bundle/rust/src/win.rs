@@ -4,6 +4,7 @@ use std::mem;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type HWND = isize;
 pub type HDC = isize;
@@ -1492,14 +1493,141 @@ pub fn send_mouse_event(flags: u32, dx: i32, dy: i32, data: u32) {
     }
 }
 
-pub fn mouse_move(x: i32, y: i32) {
+static MOTION_SEED: AtomicU64 = AtomicU64::new(0);
+
+fn next_motion_rand() -> u64 {
+    let mut s = MOTION_SEED.load(Ordering::Relaxed);
+    if s == 0 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        s = nanos ^ ((std::process::id() as u64) << 32) ^ 0xA5A5_5A5A_1234_9E37;
+        if s == 0 { s = 0x9E37_79B9_7F4A_7C15; }
+    }
+    s ^= s >> 12;
+    s ^= s << 25;
+    s ^= s >> 27;
+    MOTION_SEED.store(s, Ordering::Relaxed);
+    s.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+fn motion_rand(min: i32, max: i32) -> i32 {
+    if max <= min { return min; }
+    let span = (max - min + 1) as u64;
+    min + (next_motion_rand() % span) as i32
+}
+
+fn cursor_jump(x: i32, y: i32) {
     unsafe {
         SetCursorPos(x, y);
     }
 }
 
+fn cursor_point() -> Option<(i32, i32)> {
+    unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt) != 0 { Some((pt.x, pt.y)) } else { None }
+    }
+}
+
+fn smoothstep(t: f64) -> f64 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn ease_in_out_cubic(t: f64) -> f64 {
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+}
+
+pub fn mouse_move_smooth(target_x: i32, target_y: i32) {
+    let (sx, sy) = match cursor_point() {
+        Some(pt) => pt,
+        None => { cursor_jump(target_x, target_y); return; }
+    };
+    let dx = (target_x - sx) as f64;
+    let dy = (target_y - sy) as f64;
+    let dist = (dx * dx + dy * dy).sqrt();
+    if dist < 3.0 {
+        cursor_jump(target_x, target_y);
+        return;
+    }
+    let raw_ms = (dist * 0.80).clamp(120.0, 420.0)
+        * (0.94 + motion_rand(0, 120) as f64 / 1000.0);
+    let duration_ms = raw_ms.clamp(120.0, 420.0);
+    let steps = ((dist / 8.0).round() as i32).clamp(12, 48);
+    let side = if next_motion_rand() & 1 == 0 { 1.0 } else { -1.0 };
+    let arc = (dist * 0.055).min(30.0) * side * (0.70 + motion_rand(0, 300) as f64 / 1000.0);
+    let ux = -dy / dist;
+    let uy = dx / dist;
+    let vx = dx / dist;
+    let vy = dy / dist;
+    let overshoot = if dist > 160.0 { motion_rand(2, 3) as f64 } else { 0.0 };
+    let over_x = target_x as f64 + vx * overshoot;
+    let over_y = target_y as f64 + vy * overshoot;
+    let c1x = sx as f64 + dx * 0.32 + ux * arc * 1.05;
+    let c1y = sy as f64 + dy * 0.32 + uy * arc * 1.05;
+    let c2x = sx as f64 + dx * 0.72 - ux * arc * 0.45;
+    let c2y = sy as f64 + dy * 0.72 - uy * arc * 0.45;
+    let per_step_ms = duration_ms / steps as f64;
+    for i in 1..=steps {
+        let t = i as f64 / steps as f64;
+        let e = ease_in_out_cubic(t);
+        let u = 1.0 - e;
+        let nx = u * u * u * sx as f64
+            + 3.0 * u * u * e * c1x
+            + 3.0 * u * e * e * c2x
+            + e * e * e * over_x;
+        let ny = u * u * u * sy as f64
+            + 3.0 * u * u * e * c1y
+            + 3.0 * u * e * e * c2y
+            + e * e * e * over_y;
+        cursor_jump(nx.round() as i32, ny.round() as i32);
+        std::thread::sleep(std::time::Duration::from_secs_f64((per_step_ms / 1000.0).max(0.002)));
+    }
+    if overshoot > 0.0 {
+        let (mut cx, mut cy) = cursor_point()
+            .unwrap_or((over_x.round() as i32, over_y.round() as i32));
+        let corr_steps = motion_rand(1, 2);
+        for i in 1..=corr_steps {
+            let t = i as f64 / corr_steps as f64;
+            let e = smoothstep(t);
+            let nx = cx as f64 + (target_x - cx) as f64 * e;
+            let ny = cy as f64 + (target_y - cy) as f64 * e;
+            cx = nx.round() as i32;
+            cy = ny.round() as i32;
+            cursor_jump(cx, cy);
+            std::thread::sleep(std::time::Duration::from_millis(motion_rand(10, 16) as u64));
+        }
+    }
+    cursor_jump(target_x, target_y);
+}
+
+pub fn mouse_drag_path(from_x: i32, from_y: i32, to_x: i32, to_y: i32, steps: i32, duration_secs: f64) {
+    let steps = steps.max(1);
+    let dx = (to_x - from_x) as f64;
+    let dy = (to_y - from_y) as f64;
+    let dist = (dx * dx + dy * dy).sqrt();
+    let side = if next_motion_rand() & 1 == 0 { 1.0 } else { -1.0 };
+    let arc = if dist > 4.0 { (dist * 0.05).min(24.0) * side } else { 0.0 };
+    let (ux, uy) = if dist > 0.0 { (-dy / dist, dx / dist) } else { (0.0, 0.0) };
+    let per_step = if duration_secs > 0.0 { duration_secs / steps as f64 } else { 0.0 };
+    for i in 1..=steps {
+        let t = i as f64 / steps as f64;
+        let e = smoothstep(t);
+        let hump = (std::f64::consts::PI * e).sin() * arc;
+        let nx = from_x as f64 + dx * e + ux * hump;
+        let ny = from_y as f64 + dy * e + uy * hump;
+        cursor_jump(nx.round() as i32, ny.round() as i32);
+        if per_step > 0.0 {
+            std::thread::sleep(std::time::Duration::from_secs_f64(per_step));
+        }
+    }
+    cursor_jump(to_x, to_y);
+}
+
 pub fn mouse_click(x: i32, y: i32, button: &str, clicks: i32, hold_ms: u64) {
-    mouse_move(x, y);
+    mouse_move_smooth(x, y);
+    std::thread::sleep(std::time::Duration::from_millis(20));
     for _ in 0..clicks.max(0) {
         send_mouse_event(mouse_button_flags(button, true), 0, 0, 0);
         if hold_ms > 0 {

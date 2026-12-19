@@ -1,6 +1,6 @@
 [package]
 name = "dsh-gui-core"
-version = "2.2.1"
+version = "2.2.2"
 edition = "2021"
 description = "Rust core for dsh-gui-forkgo: Windows desktop MCP server"
 license = "MIT"

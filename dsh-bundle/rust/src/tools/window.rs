@@ -384,25 +384,6 @@ fn authz_run(a: &Map<String, Value>, action: &str) -> ToolResult {
             }
             Ok(ok_text(lines.join("\n")))
         }
-        "grant" => {
-            let app = arg_string(a, "app", "");
-            if app.trim().is_empty() {
-                return Ok(ok_text("Error: grant 要用 app= 指明是哪个应用".to_string()));
-            }
-            let app_id = app.trim().to_lowercase();
-            let mut v = read_authz();
-            let stamp = win::now_stamp();
-            v.as_object_mut().unwrap().entry("version").or_insert(json!(2));
-            v.as_object_mut().unwrap().entry("apps").or_insert(json!({}));
-            v["apps"][&app_id] = json!({
-                "decision": "allow", "scope": "always",
-                "granted_at": format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-                    &stamp[0..4], &stamp[4..6], &stamp[6..8], &stamp[9..11], &stamp[11..13], &stamp[13..15]),
-                "note": "用户明确同意"
-            });
-            write_authz(&v)?;
-            Ok(ok_text(format!("已记下：允许操作 {}", app_id)))
-        }
         "revoke" => {
             let app = arg_string(a, "app", "").trim().to_lowercase();
             if app.is_empty() {
@@ -427,10 +408,10 @@ fn authz_run(a: &Map<String, Value>, action: &str) -> ToolResult {
             if app.trim().is_empty() {
                 return Ok(ok_text("Error: request 要用 app= 指明问哪个应用".to_string()));
             }
-            Ok(ok_text(format!("需要用户确认是否允许操作 {}。请在宿主侧使用 gui_app_access 授权工具，或直接调用 Window(mode=\"authz\", action=\"grant\", app=\"{}\")。", app, app)))
+            Ok(ok_text(format!("需要用户确认是否允许操作 {}。请调用 gui_app_access 工具（app 传 {}，title 传应用名），由用户在对话里的问答卡选择是否允许。", app, app)))
         }
         "settings" => Ok(ok_text(format!("授权表路径：{}", p.display()))),
-        _ => Ok(ok_text("Error: authz 支持 list / status / request / settings / grant / revoke / forget".to_string())),
+        _ => Ok(ok_text(format!("Error: 不支持的 authz 动作「{}」；可用：list / status / request / settings / revoke / forget。应用授权只能由宿主 gui_app_access 问答卡确认。", action))),
     }
 }
 

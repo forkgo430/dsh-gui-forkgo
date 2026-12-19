@@ -105,6 +105,7 @@ function stamp() {
 const LABEL_ALLOW_SESSION = '仅本次允许'
 const LABEL_ALLOW_ALWAYS = '始终允许这个应用'
 const LABEL_DENY = '拒绝'
+const LABEL_DENY_RECOMMENDED = '拒绝（推荐）'
 const LABEL_DENY_ALWAYS = '始终拒绝这个应用'
 
 export async function apply(ctx) {
@@ -181,9 +182,9 @@ export async function apply(ctx) {
             + '「仅本次」只对当前会话有效；「始终」写进本机授权表，下次不再问。\n'
             + '不允许的应用不会被碰，也不会被换个工具绕过去。',
           options: [
+            { label: LABEL_DENY_RECOMMENDED, description: '这次不允许' },
             { label: LABEL_ALLOW_SESSION, description: '这次会话里可以操作，结束就失效' },
             { label: LABEL_ALLOW_ALWAYS, description: '写进授权表，以后不再问这个应用' },
-            { label: LABEL_DENY, description: '这次不允许' },
             { label: LABEL_DENY_ALWAYS, description: '写进授权表，以后都拒绝' },
           ],
           intent: {
